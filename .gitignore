@@ -17,6 +17,7 @@ backend/*.exe
 backend/build/
 backend/frontend/dist/
 backend/cmd/message-share-agent/frontend/dist/
+spike/**/*.exe
 dist/
 
 # 前端生成物与依赖

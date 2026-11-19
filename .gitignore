@@ -31,3 +31,8 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
+
+# 本机协作工作流与代理工具链（未纳入版本管理）
+.cowork-flow/
+.agents/
+AGENTS.md

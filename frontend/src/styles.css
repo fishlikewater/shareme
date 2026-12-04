@@ -1,27 +1,90 @@
 :root {
   color-scheme: light;
-  --ms-bg: #f5f7f8;
+  --ms-bg: #f5f5f5;
+  --ms-sidebar: #f7f7f7;
   --ms-surface: #ffffff;
-  --ms-surface-muted: #eef3f2;
-  --ms-surface-strong: #102421;
-  --ms-border: #d8e2df;
-  --ms-border-strong: #b9cbc6;
-  --ms-shadow: 0 14px 34px rgba(15, 35, 40, 0.08);
-  --ms-shadow-soft: 0 8px 18px rgba(15, 35, 40, 0.06);
-  --ms-text: #142522;
-  --ms-muted: #60716d;
-  --ms-muted-strong: #314540;
+  --ms-border: #e5e6e8;
+  --ms-border-strong: #d8dadd;
+  --ms-text: #1f2329;
+  --ms-text-secondary: #4e5561;
+  --ms-muted: #8a8f99;
   --ms-teal: #0f766e;
-  --ms-teal-soft: #e3f4f1;
-  --ms-orange: #f97316;
-  --ms-orange-soft: #fff1e7;
-  --ms-ok: #16815f;
-  --ms-warn: #b96015;
-  --ms-danger: #b42318;
-  --ms-blue: #2563eb;
-  --ms-radius: 8px;
-  --ms-display: "Segoe UI Variable Display", "Microsoft YaHei", sans-serif;
-  --ms-body: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --ms-teal-strong: #0b5f58;
+  --ms-teal-soft: #e3f4f0;
+  --ms-bubble-incoming: #ffffff;
+  --ms-bubble-outgoing: #d9f4ec;
+  --ms-selected: #e9eaea;
+  --ms-hover: #f0f1f2;
+  --ms-warn: #b45309;
+  --ms-warn-soft: #fef3c7;
+  --ms-error: #b42318;
+  --ms-error-soft: #fee4e2;
+  --ms-shadow: 0 8px 24px rgba(31, 35, 41, 0.08);
+  --ms-shadow-strong: 0 16px 40px rgba(31, 35, 41, 0.18);
+  --ms-shadow-soft: 0 1px 2px rgba(31, 35, 41, 0.04);
+  --ms-on-accent: #ffffff;
+  --ms-on-dark: #ffffff;
+  --ms-focus-ring: rgba(15, 118, 110, 0.12);
+  --ms-ok: #12b76a;
+  --ms-warn-dot: #f79009;
+  --ms-muted-dot: #b8bcc2;
+  --ms-chip-bg: #eef0f2;
+  --ms-avatar-border: #dfe7e5;
+  --ms-error-border: #f3c6c1;
+  --ms-error-strong: #8f1c13;
+  --ms-overlay: rgba(15, 18, 22, 0.42);
+  --ms-overlay-strong: rgba(15, 18, 22, 0.78);
+  --ms-overlay-chip: rgba(255, 255, 255, 0.16);
+  --ms-overlay-chip-hover: rgba(255, 255, 255, 0.28);
+  --ms-toast-bg: rgba(31, 35, 41, 0.92);
+  --ms-scrollbar: rgba(31, 35, 41, 0.18);
+  --ms-track: rgba(31, 35, 41, 0.1);
+  --ms-radius: 12px;
+  --ms-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ms-bg: #141618;
+  --ms-sidebar: #181a1d;
+  --ms-surface: #1f2226;
+  --ms-border: #2c3036;
+  --ms-border-strong: #3a3f47;
+  --ms-text: #e8eaed;
+  --ms-text-secondary: #b6bcc6;
+  --ms-muted: #8b929c;
+  --ms-teal: #34b3a6;
+  --ms-teal-strong: #5fd0c3;
+  --ms-teal-soft: rgba(52, 179, 166, 0.16);
+  --ms-bubble-incoming: #262a2f;
+  --ms-bubble-outgoing: #174a44;
+  --ms-selected: #2a2e34;
+  --ms-hover: #23262b;
+  --ms-warn: #f2b45c;
+  --ms-warn-soft: rgba(242, 180, 92, 0.16);
+  --ms-error: #f27d72;
+  --ms-error-soft: rgba(242, 125, 114, 0.16);
+  --ms-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --ms-shadow-strong: 0 16px 40px rgba(0, 0, 0, 0.6);
+  --ms-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ms-on-accent: #102420;
+  --ms-on-dark: #ffffff;
+  --ms-focus-ring: rgba(52, 179, 166, 0.28);
+  --ms-ok: #2dd4a7;
+  --ms-warn-dot: #f7b955;
+  --ms-muted-dot: #5a626d;
+  --ms-chip-bg: #262a2f;
+  --ms-avatar-border: #2f343a;
+  --ms-error-border: #6d3733;
+  --ms-error-strong: #ffb4ab;
+  --ms-overlay: rgba(0, 0, 0, 0.55);
+  --ms-overlay-strong: rgba(0, 0, 0, 0.78);
+  --ms-overlay-chip: rgba(255, 255, 255, 0.16);
+  --ms-overlay-chip-hover: rgba(255, 255, 255, 0.28);
+  --ms-toast-bg: rgba(12, 14, 16, 0.95);
+  --ms-scrollbar: rgba(255, 255, 255, 0.18);
+  --ms-track: rgba(255, 255, 255, 0.1);
 }
 
 * {
@@ -31,360 +94,1146 @@
 html,
 body,
 #root {
-  min-height: 100%;
+  height: 100%;
 }
 
 body {
   margin: 0;
-  font-family: var(--ms-body);
+  font-family: var(--ms-font);
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--ms-text);
   background: var(--ms-bg);
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
 input,
 textarea {
   font: inherit;
+  color: inherit;
 }
 
 button {
-  border: 0;
+  cursor: pointer;
 }
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ms-teal);
+  outline-offset: 2px;
+}
+
+/* App shell */
 
 .ms-app {
   min-height: 100vh;
-  padding: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 280px),
-    var(--ms-bg);
+  background: var(--ms-bg);
+}
+
+.ms-im-shell {
+  display: grid;
+  grid-template-columns: 64px minmax(260px, 320px) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.ms-sidebar-slot {
+  display: contents;
+}
+
+.ms-sidebar-slot.is-collapsed {
+  display: none;
+}
+
+.ms-im-shell--collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
 }
 
 .ms-shell {
-  width: min(1500px, 100%);
-  margin: 0 auto;
   display: grid;
-  gap: 12px;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
 }
 
-.ms-panel,
-.ms-splash,
-.ms-device-panel,
-.ms-status-panel,
+.ms-main-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ms-bg);
+  position: relative;
+}
+
 .ms-chat-panel {
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius);
-  background: var(--ms-surface);
-  box-shadow: var(--ms-shadow-soft);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
-.ms-panel--dark {
-  background: var(--ms-surface);
-  color: var(--ms-text);
-}
-
-.ms-eyebrow {
-  display: inline-block;
-  font-size: 12px;
-  line-height: 1.4;
-  letter-spacing: 0;
-  color: var(--ms-teal);
-  font-weight: 700;
-}
-
-.ms-eyebrow--bright {
-  color: var(--ms-teal);
-}
+/* Splash */
 
 .ms-splash {
-  padding: 36px;
-  display: grid;
-  gap: 12px;
-}
-
-.ms-splash--error {
-  border-color: rgba(180, 35, 24, 0.22);
-  background: #fff5f4;
-  color: var(--ms-danger);
+  width: min(440px, 100%);
+  padding: 32px;
+  border-radius: 16px;
+  background: var(--ms-surface);
+  border: 1px solid var(--ms-border);
+  box-shadow: var(--ms-shadow);
+  text-align: center;
 }
 
 .ms-splash__title {
-  margin: 0;
-  font-family: var(--ms-display);
-  font-size: 44px;
-  line-height: 1.05;
+  margin: 8px 0 10px;
+  font-size: 24px;
+  line-height: 1.3;
 }
 
 .ms-splash__body {
   margin: 0;
-  color: var(--ms-muted-strong);
+  color: var(--ms-text-secondary);
+  word-break: break-word;
 }
 
-.ms-appbar {
-  min-height: 68px;
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius);
-  background: var(--ms-surface);
-  box-shadow: var(--ms-shadow-soft);
-  padding: 12px 14px;
+.ms-splash--error {
+  border-color: var(--ms-error-border);
+  background: var(--ms-error-soft);
+}
+
+.ms-splash--error .ms-eyebrow {
+  color: var(--ms-error);
+}
+
+/* Nav rail */
+
+.ms-nav-rail {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.ms-appbar__identity {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.ms-appbar__mark {
-  width: 42px;
-  height: 42px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ms-surface-strong);
-  color: #f8fbfa;
-  font-weight: 800;
-}
-
-.ms-appbar__title {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--ms-display);
-  font-size: 22px;
-  line-height: 1.2;
-}
-
-.ms-appbar__copy {
-  display: block;
-  margin-top: 2px;
-  color: var(--ms-muted);
-  font-size: 13px;
-}
-
-.ms-appbar__meta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-  color: var(--ms-muted-strong);
-}
-
-.ms-workbench {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) minmax(260px, 340px);
-  gap: 12px;
-  align-items: start;
-}
-
-.ms-workbench.is-dock-collapsed {
-  grid-template-columns: 88px minmax(0, 1fr) minmax(260px, 340px);
-}
-
-.ms-device-dock,
-.ms-main-column {
-  min-width: 0;
-  display: grid;
-  gap: 12px;
-}
-
-.ms-device-dock.is-collapsed {
-  width: 88px;
-}
-
-.ms-main-column {
-  align-content: start;
-}
-
-.ms-device-panel,
-.ms-settings-card,
-.ms-chat-panel,
-.ms-pairing-card,
-.ms-status-panel {
-  padding: 14px;
-}
-
-.ms-device-panel {
-  display: grid;
-  gap: 12px;
-}
-
-.ms-device-panel.is-collapsed {
-  padding: 10px;
-}
-
-.ms-device-dock__header,
-.ms-status-panel__summary,
-.ms-chat-header,
-.ms-accelerated-card__header,
-.ms-local-file-card__header,
-.ms-file-card__header,
-.ms-transfer-banner__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: 10px;
+  padding: 14px 6px;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ms-sidebar);
+  border-right: 1px solid var(--ms-border);
 }
 
-.ms-device-dock__compact-title {
-  writing-mode: vertical-rl;
-  color: var(--ms-muted-strong);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.ms-panel-heading {
+.ms-nav-rail__avatar {
   display: grid;
-  gap: 8px;
-}
-
-.ms-panel-title,
-.ms-settings-card__title,
-.ms-chat-title,
-.ms-pairing-card__title,
-.ms-health__title,
-.ms-accelerated-card__title {
-  margin: 0;
-  font-family: var(--ms-display);
-  color: var(--ms-text);
-  line-height: 1.2;
-}
-
-.ms-panel-title {
-  font-size: 22px;
-}
-
-.ms-panel-title--light {
-  color: var(--ms-text);
-}
-
-.ms-panel-copy,
-.ms-chat-copy,
-.ms-pairing-card__body,
-.ms-settings-card__tip,
-.ms-accelerated-card__copy,
-.ms-accelerated-card__empty,
-.ms-health__ok-copy {
-  margin: 0;
-  color: var(--ms-muted);
-  line-height: 1.6;
-}
-
-.ms-panel-copy--light {
-  color: var(--ms-muted);
-}
-
-.ms-device-panel__title-row,
-.ms-section-head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.ms-inline-meta,
-.ms-badge-row,
-.ms-button-row,
-.ms-local-file-card__meta,
-.ms-health__chips {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ms-inline-meta {
-  color: var(--ms-muted-strong);
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--ms-teal);
+  color: var(--ms-on-accent);
   font-size: 13px;
+  font-weight: 600;
+  flex: none;
 }
 
-.ms-chip,
-.ms-badge {
-  display: inline-flex;
+.ms-nav-rail__device-name {
+  max-width: 52px;
+  font-size: 10px;
+  color: var(--ms-muted);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+}
+
+.ms-nav-rail__button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 52px;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ms-text-secondary);
+  font-size: 11px;
+}
+
+.ms-nav-rail__button:hover {
+  background: var(--ms-hover);
+}
+
+.ms-nav-rail__button.is-active {
+  background: var(--ms-selected);
+  color: var(--ms-text);
+  font-weight: 600;
+}
+
+.ms-nav-rail__button .ms-unread-badge {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+}
+
+.ms-nav-rail__collapse {
+  display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
-  border-radius: 999px;
-  padding: 0 10px;
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ms-muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ms-nav-rail__collapse:hover {
+  background: var(--ms-hover);
+  color: var(--ms-text);
+}
+
+.ms-nav-rail__status {
+  margin-top: auto;
+  width: 10px;
+  height: 10px;
+}
+
+/* Conversation panel */
+
+.ms-conversation-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ms-sidebar);
+  border-right: 1px solid var(--ms-border);
+}
+
+.ms-service-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  font-weight: 700;
+  color: var(--ms-muted);
+}
+
+.ms-service-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ms-muted);
+}
+
+.ms-service-status--ok::before {
+  background: var(--ms-ok);
+}
+
+.ms-service-status--warn::before {
+  background: var(--ms-warn-dot);
+}
+
+.ms-service-status--error::before {
+  background: var(--ms-error);
+}
+
+/* Conversation list */
+
+.ms-conversation-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.ms-conversation-list__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 8px;
+}
+
+.ms-conversation-list__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.ms-conversation-list__count {
+  font-size: 11px;
+  color: var(--ms-muted);
   white-space: nowrap;
 }
 
-.ms-chip--soft {
-  background: var(--ms-teal-soft);
-  color: var(--ms-teal);
+.ms-conversation-list__items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.ms-chip--outline {
-  border: 1px solid var(--ms-border-strong);
-  color: var(--ms-muted-strong);
-  background: #fbfdfc;
+.ms-conversation {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
 }
 
-.ms-chip__count {
-  margin-left: 6px;
-  color: var(--ms-text);
+.ms-conversation:hover {
+  background: var(--ms-hover);
 }
 
-.ms-badge--ok {
-  background: #e4f6ee;
-  color: var(--ms-ok);
+.ms-conversation.is-active {
+  background: var(--ms-selected);
 }
 
-.ms-badge--warn {
-  background: #fff3e8;
-  color: var(--ms-warn);
+.ms-conversation__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--ms-avatar-border);
+  color: var(--ms-teal-strong);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
 }
 
-.ms-badge--neutral {
-  background: #e8f0ff;
-  color: var(--ms-blue);
+.ms-conversation__avatar .ms-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  border: 2px solid var(--ms-sidebar);
 }
 
-.ms-badge--ghost {
-  background: #eef1f3;
-  color: var(--ms-muted-strong);
+.ms-conversation__content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
-.ms-icon-button,
-.ms-button,
+.ms-conversation__topline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-conversation__name {
+  font-size: 14px;
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-conversation__time {
+  font-size: 11px;
+  color: var(--ms-muted);
+  flex: none;
+}
+
+.ms-conversation__preview {
+  font-size: 12px;
+  color: var(--ms-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-conversation__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.ms-conversation__bottomline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-conversation__bottomline .ms-conversation__preview {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-device-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 14px;
+}
+
+.ms-device-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ms-device-grid > .ms-empty-card {
+  grid-column: 1 / -1;
+}
+
 .ms-device-card {
+  position: relative;
+  border: 1px solid var(--ms-border);
+  border-radius: 14px;
+  background: var(--ms-surface);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ms-device-card:hover {
+  border-color: var(--ms-border-strong);
+}
+
+.ms-device-card.is-active {
+  border-color: var(--ms-teal);
+  background: var(--ms-teal-soft);
+  box-shadow: inset 0 0 0 1px var(--ms-teal);
+}
+
+.ms-device-card__main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 16px 10px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--ms-text);
+  text-align: center;
   cursor: pointer;
 }
 
-.ms-icon-button {
-  min-width: 36px;
-  min-height: 36px;
-  border-radius: var(--ms-radius);
-  padding: 0 10px;
-  background: #f7faf9;
-  border: 1px solid var(--ms-border);
-  color: var(--ms-muted-strong);
-  font-weight: 800;
+.ms-device-card__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+  font-size: 16px;
+  font-weight: 600;
 }
 
-.ms-message-copy-button {
-  width: 30px;
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+.ms-device-card__avatar .ms-status-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border: 2px solid var(--ms-surface);
+}
+
+.ms-device-card.is-active .ms-device-card__avatar .ms-status-dot {
+  border-color: var(--ms-teal-soft);
+}
+
+.ms-device-card__pin {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ms-device-card__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ms-device-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   color: var(--ms-muted);
-  transition: color 150ms ease;
+  font-size: 11px;
 }
 
-.ms-icon-button.ms-message-copy-button:hover {
+.ms-device-card__count {
+  color: var(--ms-text-secondary);
+}
+
+.ms-device-card .ms-item-menu__trigger {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  opacity: 0.55;
+}
+
+.ms-device-card:hover .ms-item-menu__trigger,
+.ms-device-card .ms-item-menu__trigger:focus-visible,
+.ms-device-card .ms-item-menu__trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.ms-session-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+}
+
+.ms-session-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ms-session-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+
+.ms-session-row:hover {
+  background: var(--ms-hover);
+}
+
+.ms-session-row.is-active {
+  background: var(--ms-selected);
+}
+
+.ms-session-row__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: inherit;
   background: transparent;
+  color: var(--ms-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ms-session-row__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+  color: var(--ms-teal-strong);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+
+.ms-session-row__avatar .ms-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  border: 2px solid var(--ms-sidebar);
+}
+
+.ms-session-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ms-session-row__topline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ms-session-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ms-session-row__time {
+  flex: none;
+  color: var(--ms-muted);
+  font-size: 11px;
+}
+
+.ms-session-row__bottomline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-session-row__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ms-muted);
+  font-size: 12px;
+}
+
+.ms-session-row .ms-item-menu__trigger {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  margin-right: 4px;
+  opacity: 0.55;
+}
+
+.ms-session-row:hover .ms-item-menu__trigger,
+.ms-session-row .ms-item-menu__trigger:focus-visible,
+.ms-session-row .ms-item-menu__trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.ms-item-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 8px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow-strong);
+}
+
+.ms-menu-item {
+  display: flex;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ms-text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.ms-menu-item:hover {
+  background: var(--ms-hover);
+}
+
+.ms-menu-item--danger {
+  color: var(--ms-error);
+}
+
+.ms-menu-item--danger:hover {
+  background: var(--ms-error-soft);
+}
+
+.ms-pin-marker {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+  font-size: 10px;
+  line-height: 16px;
+  flex: none;
+}
+
+.ms-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ms-error);
+  color: var(--ms-on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex: none;
+}
+
+.ms-empty-card {
+  margin: 8px;
+  padding: 20px 12px;
+  border: 1px dashed var(--ms-border-strong);
+  border-radius: var(--ms-radius);
+  color: var(--ms-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Manual add */
+
+.ms-manual-peer-form {
+  display: flex;
+  gap: 8px;
+}
+
+.ms-manual-peer-form__input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 8px;
+  background: var(--ms-surface);
+  font-size: 13px;
+}
+
+.ms-manual-peer-form__input:focus {
+  border-color: var(--ms-teal);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-manual-peer-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-manual-peer-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ms-error);
+}
+
+/* Chat header */
+
+.ms-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  background: var(--ms-surface);
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.ms-chat-header__identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ms-chat-header__avatar {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+
+.ms-chat-title {
+  margin: 2px 0 0;
+  font-size: 17px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-chat-copy {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ms-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-chat-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.ms-eyebrow {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ms-muted);
+}
+
+/* Chat notices and empty state */
+
+.ms-chat-notice {
+  margin: 12px 20px 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--ms-warn-soft);
+  color: var(--ms-warn);
+  font-size: 12px;
+  text-align: center;
+}
+
+.ms-chat-blocker {
+  margin: 16px 20px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--ms-surface);
+  border: 1px solid var(--ms-border);
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* In-conversation search */
+
+.ms-search-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--ms-border);
+  background: var(--ms-surface);
+}
+
+.ms-search-panel__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ms-search-panel__input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 8px;
+  background: var(--ms-bg);
+  font-size: 13px;
+}
+
+.ms-search-panel__input:focus {
+  border-color: var(--ms-teal);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-search-panel__status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ms-muted);
+}
+
+.ms-search-panel__status--error {
+  color: var(--ms-error);
+}
+
+.ms-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.ms-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.ms-search-hit:hover {
+  background: var(--ms-hover);
+}
+
+.ms-search-hit__body {
+  font-size: 13px;
+  color: var(--ms-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-search-hit__meta {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-chat-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+}
+
+.ms-chat-empty__title {
+  font-size: 16px;
+}
+
+.ms-chat-empty__copy {
+  margin: 0;
+  max-width: 360px;
+  color: var(--ms-muted);
+  font-size: 13px;
+}
+
+/* Messages */
+
+.ms-message-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
+.ms-message-list__status {
+  min-height: 16px;
+  color: var(--ms-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.ms-message-list > .ms-empty-card {
+  align-self: center;
+  max-width: 280px;
+}
+
+.ms-message-row {
+  display: flex;
+}
+
+.ms-message-row--incoming {
+  justify-content: flex-start;
+}
+
+.ms-message-row--outgoing {
+  justify-content: flex-end;
+}
+
+.ms-message-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 68%;
+}
+
+.ms-message-card--incoming {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.ms-message-card--outgoing {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.ms-message-bubble {
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--ms-bubble-incoming);
+  border: 1px solid var(--ms-border);
+  box-shadow: var(--ms-shadow-soft);
+}
+
+.ms-message-card--outgoing .ms-message-bubble {
+  background: var(--ms-bubble-outgoing);
   border-color: transparent;
+}
+
+.ms-message-body {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ms-message-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-message-card--outgoing .ms-message-foot {
+  flex-direction: row-reverse;
+}
+
+.ms-message-state {
+  color: var(--ms-muted);
+}
+
+.ms-message-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ms-message-copy-tip {
+  font-size: 11px;
   color: var(--ms-teal);
+}
+
+.ms-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ms-teal-strong);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ms-unread-divider::before,
+.ms-unread-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ms-teal-soft);
+}
+
+.ms-jump-latest-wrap {
+  position: sticky;
+  bottom: 4px;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ms-jump-latest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--ms-border);
+  border-radius: 999px;
+  background: var(--ms-surface);
+  color: var(--ms-teal-strong);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--ms-shadow);
+  pointer-events: auto;
+}
+
+.ms-jump-latest:hover {
+  background: var(--ms-teal-soft);
+}
+
+.ms-jump-latest__count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ms-error);
+  color: var(--ms-on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.ms-message-card--highlight .ms-message-bubble {
+  box-shadow: 0 0 0 2px var(--ms-teal);
+}
+
+.ms-message-row--highlight .ms-file-card {
+  box-shadow: 0 0 0 2px var(--ms-teal);
+}
+
+.ms-icon-button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ms-muted);
+  font-size: 12px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ms-icon-button:hover:not(:disabled) {
+  background: var(--ms-hover);
+  color: var(--ms-text);
 }
 
 .ms-copy-icon {
@@ -393,189 +1242,391 @@ button {
   height: 15px;
 }
 
-.ms-message-copy-tip {
-  position: absolute;
-  right: 0;
-  top: -32px;
-  z-index: 2;
-  white-space: nowrap;
-  border-radius: 6px;
-  padding: 5px 8px;
-  background: #111316;
-  color: #f5f7f8;
-  font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+.ms-message-copy-button,
+.ms-message-delete-button,
+.ms-message-clear-button {
+  opacity: 0;
+  transition: opacity 0.15s ease;
 }
 
+.ms-message-card:hover .ms-message-copy-button,
+.ms-message-card:hover .ms-message-delete-button,
+.ms-file-card:hover .ms-message-delete-button,
+.ms-file-card:hover .ms-message-clear-button,
+.ms-message-copy-button:focus-visible,
+.ms-message-delete-button:focus-visible,
+.ms-message-clear-button:focus-visible {
+  opacity: 1;
+}
+
+/* File messages */
+
+.ms-file-card {
+  width: min(360px, 100%);
+  padding: 12px;
+  border: 1px solid var(--ms-border);
+  border-radius: 12px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow-soft);
+}
+
+.ms-message-row--outgoing .ms-file-card {
+  background: var(--ms-bubble-outgoing);
+  border-color: transparent;
+}
+
+.ms-file-card--missing {
+  border-style: dashed;
+  background: var(--ms-surface);
+}
+
+.ms-file-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-file-card__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-file-card__time {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-file-card__title {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-file-card__missing {
+  margin-top: 6px;
+}
+
+.ms-file-card__missing-label {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ms-error-soft);
+  color: var(--ms-error);
+  font-size: 11px;
+}
+
+.ms-file-card__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ms-file-card__progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ms-track);
+}
+
+.ms-file-card__progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ms-teal);
+  transition: width 0.2s ease;
+}
+
+.ms-file-card__percent {
+  min-width: 34px;
+  font-size: 11px;
+  color: var(--ms-text-secondary);
+  text-align: right;
+}
+
+.ms-file-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-file-card__thumbnail {
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--ms-bg);
+}
+
+.ms-file-card__thumbnail-img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+}
+
+/* Composer */
+
+.ms-composer {
+  position: relative;
+  padding: 10px 16px 14px;
+  background: var(--ms-surface);
+  border-top: 1px solid var(--ms-border);
+}
+
+.ms-composer__bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ms-composer__attach {
+  min-width: 36px;
+  height: 36px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 50%;
+  font-size: 20px;
+  line-height: 1;
+  flex: none;
+}
+
+.ms-textarea {
+  flex: 1;
+  min-height: 36px;
+  max-height: 120px;
+  padding: 8px 12px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 10px;
+  background: var(--ms-bg);
+  resize: none;
+  line-height: 1.5;
+}
+
+.ms-textarea:focus {
+  border-color: var(--ms-teal);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-composer__send {
+  height: 36px;
+  padding: 0 18px;
+  flex: none;
+}
+
+.ms-attach-menu {
+  position: absolute;
+  left: 16px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  padding: 6px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow);
+}
+
+.ms-attach-menu__item {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+}
+
+.ms-attach-menu__item:hover:not(:disabled) {
+  background: var(--ms-hover);
+}
+
+/* Pending attachment */
+
+.ms-pending-attachment {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 16px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-surface);
+}
+
+.ms-pending-attachment__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.ms-pending-attachment__label {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-pending-attachment__name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-pending-attachment__meta,
+.ms-pending-attachment__copy {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-pending-attachment__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.ms-pending-attachment__clear {
+  width: auto;
+  padding: 0 8px;
+}
+
+/* Buttons and badges */
+
 .ms-button {
-  min-height: 42px;
-  border-radius: var(--ms-radius);
-  padding: 0 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .ms-button--primary {
   background: var(--ms-teal);
-  color: #ffffff;
+  color: var(--ms-on-accent);
+}
+
+.ms-button--primary:hover:not(:disabled) {
+  background: var(--ms-teal-strong);
 }
 
 .ms-button--secondary {
-  background: var(--ms-orange-soft);
-  color: #9a4d0b;
-  border: 1px solid rgba(249, 115, 22, 0.2);
+  background: var(--ms-surface);
+  border-color: var(--ms-border-strong);
+  color: var(--ms-text);
 }
 
-.ms-button:hover,
-.ms-icon-button:hover {
-  border-color: var(--ms-border-strong);
+.ms-button--secondary:hover:not(:disabled) {
+  background: var(--ms-hover);
+}
+
+.ms-button--ghost {
+  background: transparent;
+  color: var(--ms-muted);
+}
+
+.ms-button--ghost:hover:not(:disabled) {
+  background: var(--ms-hover);
+  color: var(--ms-text);
+}
+
+.ms-button--danger {
+  background: var(--ms-error);
+  color: var(--ms-on-accent);
+}
+
+.ms-button--danger:hover:not(:disabled) {
+  background: var(--ms-error-strong);
 }
 
 .ms-button:disabled {
-  cursor: not-allowed;
   opacity: 0.55;
 }
 
-.ms-button:focus-visible,
-.ms-icon-button:focus-visible,
-.ms-device-card:focus-visible,
-.ms-textarea:focus-visible {
-  outline: 3px solid rgba(249, 115, 22, 0.35);
-  outline-offset: 2px;
-}
-
-.ms-command-error {
-  padding: 12px 14px;
-  border-radius: var(--ms-radius);
-  background: #fff5f4;
-  border: 1px solid rgba(180, 35, 24, 0.22);
-  color: var(--ms-danger);
-}
-
-.ms-device-list {
-  display: grid;
-  gap: 10px;
-}
-
-.ms-device-panel.is-collapsed .ms-device-list {
+.ms-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.ms-device-card,
-.ms-empty-card,
-.ms-message-card,
-.ms-file-card,
-.ms-transfer-banner__card,
-.ms-local-file-card,
-.ms-workspace-step {
-  border-radius: var(--ms-radius);
-}
-
-.ms-device-card {
-  width: 100%;
-  min-height: 86px;
-  padding: 12px;
-  border: 1px solid var(--ms-border);
-  background: #fbfdfc;
-  color: var(--ms-text);
-  display: grid;
-  gap: 10px;
-  text-align: left;
-  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
-}
-
-.ms-device-panel.is-collapsed .ms-device-card {
-  min-height: 72px;
-  padding: 8px;
-  justify-items: center;
-  text-align: center;
-}
-
-.ms-device-card:hover {
-  border-color: var(--ms-border-strong);
-  box-shadow: var(--ms-shadow-soft);
-}
-
-.ms-device-card.is-active {
-  border-color: rgba(15, 118, 110, 0.42);
-  background: var(--ms-teal-soft);
-  box-shadow: inset 3px 0 0 var(--ms-teal);
-}
-
-.ms-device-card__header {
+.ms-badge-row {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.ms-device-card__identity {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.ms-device-card__avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--ms-radius);
-  background: var(--ms-surface-strong);
-  color: #f8fbfa;
+.ms-badge,
+.ms-chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 800;
-  flex: none;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-.ms-device-panel.is-collapsed .ms-device-card__avatar {
-  width: 38px;
-  height: 38px;
+.ms-badge {
+  background: var(--ms-chip-bg);
+  color: var(--ms-text-secondary);
 }
 
-.ms-device-card__name {
-  display: block;
-  font-weight: 800;
-  font-size: 16px;
-  color: var(--ms-text);
-  overflow-wrap: anywhere;
+.ms-badge--ok {
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
 }
 
-.ms-device-card__meta,
-.ms-device-card__preview,
-.ms-device-card__compact-state {
+.ms-badge--warn {
+  background: var(--ms-warn-soft);
+  color: var(--ms-warn);
+}
+
+.ms-badge--neutral {
+  background: var(--ms-chip-bg);
+  color: var(--ms-text-secondary);
+}
+
+.ms-badge--ghost {
+  background: transparent;
+  border: 1px solid var(--ms-border-strong);
   color: var(--ms-muted);
-  font-size: 13px;
-  line-height: 1.45;
 }
 
-.ms-device-card__meta {
-  display: block;
-  margin-top: 2px;
+.ms-chip {
+  background: var(--ms-chip-bg);
+  color: var(--ms-text-secondary);
 }
 
-.ms-device-card__preview {
-  margin: 0;
-}
-
-.ms-device-card__compact-state {
-  display: block;
-  max-width: 64px;
+.ms-chip--soft {
+  background: var(--ms-surface);
+  border: 1px solid var(--ms-border);
+  color: var(--ms-muted);
 }
 
 .ms-status-dot {
-  width: 10px;
-  height: 10px;
-  margin-top: 4px;
-  border-radius: 999px;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ms-muted);
   flex: none;
-  box-shadow: 0 0 0 3px rgba(96, 113, 109, 0.12);
 }
 
 .ms-status-dot--ok {
@@ -583,573 +1634,692 @@ button {
 }
 
 .ms-status-dot--warn {
-  background: var(--ms-orange);
+  background: var(--ms-warn-dot);
 }
 
 .ms-status-dot--muted {
-  background: #8b9b97;
+  background: var(--ms-muted-dot);
 }
 
-.ms-empty-card {
-  padding: 14px;
-  background: #f8fbfa;
-  border: 1px dashed var(--ms-border-strong);
-  color: var(--ms-muted);
-  line-height: 1.6;
+.ms-status-dot--error {
+  background: var(--ms-error);
 }
 
-.ms-settings-card {
-  display: grid;
-  gap: 12px;
-}
-
-.ms-settings-card__title {
-  font-size: 20px;
-}
-
-.ms-settings-list {
-  margin: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.ms-settings-list div {
-  display: grid;
-  gap: 3px;
-  padding: 10px;
-  border-radius: var(--ms-radius);
-  background: var(--ms-surface-muted);
-}
-
-.ms-settings-list dt {
-  color: var(--ms-muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.ms-settings-list dd {
-  margin: 0;
-  color: var(--ms-muted-strong);
-  font-weight: 700;
-}
-
-.ms-chat-panel {
-  display: grid;
-  gap: 14px;
-}
-
-.ms-chat-title {
-  margin-top: 2px;
-  font-size: 26px;
-}
-
-.ms-chat-copy {
-  margin-top: 6px;
-}
-
-.ms-chat-blocker {
-  padding: 12px;
-  border-radius: var(--ms-radius);
-  background: var(--ms-orange-soft);
-  border: 1px solid rgba(249, 115, 22, 0.2);
-  color: #8a4b12;
-  font-weight: 700;
-}
-
-.ms-workspace-empty {
-  display: grid;
-  gap: 12px;
-  min-height: 260px;
-  padding: 16px;
-  border-radius: var(--ms-radius);
-  background: #f8fbfa;
-  border: 1px solid var(--ms-border);
-}
-
-.ms-workspace-empty__hero {
-  display: grid;
-  gap: 8px;
-}
-
-.ms-workspace-empty__hero strong {
-  font-size: 24px;
-  line-height: 1.25;
-}
-
-.ms-workspace-empty__hero p,
-.ms-workspace-step p {
-  margin: 0;
-  color: var(--ms-muted);
-  line-height: 1.6;
-}
-
-.ms-workspace-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.ms-workspace-step {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 10px;
-  padding: 12px;
-  background: var(--ms-surface);
-  border: 1px solid var(--ms-border);
-}
-
-.ms-workspace-step__index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: var(--ms-teal-soft);
-  color: var(--ms-teal);
-  font-weight: 800;
-}
-
-.ms-section-title {
-  font-weight: 800;
-}
-
-.ms-section-hint {
-  color: var(--ms-muted);
-  font-size: 13px;
-}
-
-.ms-accelerated-card,
-.ms-composer,
-.ms-health,
-.ms-transfer-banner {
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius);
-  background: #fbfdfc;
-}
-
-.ms-accelerated-card {
-  display: grid;
-  gap: 12px;
-  padding: 12px;
-}
-
-.ms-accelerated-card__title {
-  margin-top: 2px;
-  font-size: 18px;
-}
-
-.ms-local-file-card {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  background: var(--ms-surface);
-  border: 1px solid var(--ms-border);
-}
-
-.ms-local-file-card__label {
-  display: block;
-  color: var(--ms-muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.ms-local-file-card__name {
-  display: block;
-  margin-top: 2px;
-  color: var(--ms-text);
-}
-
-.ms-local-file-card__actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.ms-message-list {
-  display: grid;
-  gap: 10px;
-  max-height: 430px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.ms-message-list__status {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  min-height: 26px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(245, 247, 248, 0.94);
-  color: var(--ms-muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.ms-message-card,
-.ms-file-card {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--ms-border);
-  background: var(--ms-surface);
-}
-
-.ms-message-card--incoming {
-  background: #fbfdfc;
-}
-
-.ms-message-card--outgoing {
-  background: var(--ms-teal-soft);
-}
-
-.ms-message-card__top,
-.ms-file-card__header,
-.ms-file-card__progress,
-.ms-transfer-banner__progress,
-.ms-transfer-banner__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.ms-message-card__actions {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ms-message-kind,
-.ms-message-time,
-.ms-message-meta,
-.ms-file-card__time,
-.ms-file-card__meta,
-.ms-transfer-banner__details {
-  color: var(--ms-muted);
-  font-size: 13px;
-}
-
-.ms-message-kind {
-  color: var(--ms-teal);
-  font-weight: 800;
-}
-
-.ms-message-body {
-  color: var(--ms-text);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-
-.ms-composer {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-}
-
-.ms-textarea {
-  --wails-drop-target: drop;
-  width: 100%;
-  min-height: 116px;
-  padding: 12px;
-  border-radius: var(--ms-radius);
-  border: 1px solid var(--ms-border);
-  background: var(--ms-surface);
-  color: var(--ms-text);
-  resize: vertical;
-  transition: background 150ms ease, border-color 150ms ease;
-}
-
-.ms-textarea::placeholder {
-  color: #8a9995;
-}
-
-.ms-textarea.wails-drop-target-active {
-  border-color: var(--ms-teal);
-  background: #eefaf6;
-}
-
-.ms-status-panel {
-  display: grid;
-  gap: 12px;
-  position: sticky;
-  top: 12px;
-}
-
-.ms-status-panel__summary strong {
-  display: block;
-  margin-top: 2px;
-  font-size: 16px;
-}
-
-.ms-status-panel__details {
-  display: grid;
-  gap: 10px;
-}
-
-.ms-health {
-  padding: 12px;
-  display: grid;
-  gap: 10px;
-}
-
-.ms-health--ok {
-  border-color: rgba(22, 129, 95, 0.24);
-}
-
-.ms-health--warn {
-  border-color: rgba(185, 96, 21, 0.28);
-  background: #fffaf5;
-}
-
-.ms-health--error {
-  border-color: rgba(180, 35, 24, 0.28);
-  background: #fff5f4;
-}
-
-.ms-health__header {
-  align-items: flex-start;
-}
-
-.ms-health__title {
-  margin-top: 2px;
-  font-size: 18px;
-}
-
-.ms-health__issues {
-  display: grid;
-  gap: 6px;
-  color: var(--ms-muted-strong);
-}
-
-.ms-health__issues p {
-  margin: 0;
-}
-
-.ms-transfer-banner {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-}
-
-.ms-transfer-banner__lead {
-  margin: 2px 0 0;
-  color: var(--ms-muted);
-  font-size: 13px;
-}
-
-.ms-transfer-banner__grid {
-  display: grid;
-  gap: 10px;
-}
-
-.ms-transfer-banner__card {
-  padding: 10px;
-  border: 1px solid var(--ms-border);
-  background: var(--ms-surface);
-  display: grid;
-  gap: 8px;
-}
-
-.ms-transfer-banner__title,
-.ms-file-card__title {
-  font-weight: 800;
-  color: var(--ms-text);
-  overflow-wrap: anywhere;
-}
-
-.ms-transfer-banner__direction {
-  color: var(--ms-teal);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.ms-transfer-banner__progress,
-.ms-file-card__progress {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.ms-transfer-banner__progress-track,
-.ms-file-card__progress-track {
-  height: 7px;
-  border-radius: 999px;
-  background: #dce7e4;
-  overflow: hidden;
-}
-
-.ms-transfer-banner__progress-fill,
-.ms-file-card__progress-bar {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--ms-teal);
-  transition: width 160ms linear;
-}
-
-.ms-transfer-banner__percent,
-.ms-file-card__percent {
-  color: var(--ms-muted-strong);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.ms-transfer-banner__details,
-.ms-file-card__meta {
-  display: grid;
-  gap: 4px;
-}
+/* Pairing */
 
 .ms-pairing-card {
-  display: grid;
-  gap: 12px;
-  border-color: rgba(249, 115, 22, 0.22);
-  background: #fffaf5;
+  align-self: center;
+  width: min(560px, calc(100% - 40px));
+  margin: 20px auto 24px;
+  padding: 20px;
+  border: 1px solid var(--ms-border);
+  border-radius: 14px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow);
 }
 
 .ms-pairing-card__title {
-  margin-top: 2px;
-  font-size: 22px;
-  color: #7c3f0c;
+  margin: 4px 0 6px;
+  font-size: 16px;
 }
 
 .ms-pairing-card__body {
-  margin-top: 6px;
-  color: #8a4b12;
+  margin: 0;
+  color: var(--ms-text-secondary);
+  font-size: 13px;
 }
 
 .ms-pairing-steps {
-  margin: 0;
+  margin: 14px 0;
   padding-left: 20px;
-  display: grid;
-  gap: 6px;
-  color: #7c3f0c;
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .ms-pairing-code {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  padding: 12px;
-  border-radius: var(--ms-radius);
-  background: var(--ms-surface);
-  border: 1px solid rgba(249, 115, 22, 0.2);
-}
-
-.ms-pairing-code__label {
-  color: var(--ms-warn);
-  font-size: 13px;
-  font-weight: 700;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--ms-bg);
 }
 
 .ms-pairing-code strong {
-  font-family: var(--ms-display);
-  font-size: 34px;
-  letter-spacing: 0;
-  color: #7c3f0c;
+  font-size: 26px;
+  letter-spacing: 0.24em;
+  color: var(--ms-teal-strong);
 }
 
-.ms-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
+.ms-pairing-code__label {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-pairing-fingerprints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+.ms-pairing-fingerprints code {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ms-text-secondary);
+}
+
+.ms-pairing-countdown {
+  font-size: 12px;
+  color: var(--ms-warn);
+}
+
+.ms-pairing-card .ms-button-row {
+  margin-top: 14px;
+}
+
+/* Dialogs */
+
+.ms-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--ms-overlay);
+}
+
+.ms-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(420px, 100%);
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow-strong);
+}
+
+.ms-dialog__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.ms-dialog__body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ms-text-secondary);
+}
+
+.ms-dialog__input {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 8px;
+  background: var(--ms-surface);
+  font-size: 14px;
+}
+
+.ms-dialog__input:focus {
+  border-color: var(--ms-teal);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-dialog__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ms-muted);
+}
+
+.ms-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Settings */
+
+.ms-settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px 32px;
+}
+
+.ms-settings-panel__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ms-settings-panel__title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.ms-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius);
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow-soft);
+}
+
+.ms-settings-card--identity {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+.ms-settings-card__avatar {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+  font-size: 14px;
+  font-weight: 600;
+  flex: none;
+}
+
+.ms-settings-card__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ms-settings-card__name {
+  font-size: 16px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ms-settings-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ms-text-secondary);
+}
+
+.ms-settings-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ms-warn);
+}
+
+/* Sessions, devices and add panels */
+
+.ms-session-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 10px;
+}
+
+.ms-session-create__toggle {
+  align-self: flex-start;
+}
+
+.ms-session-create__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-add-device__manual {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 12px;
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.ms-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ms-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-settings-field__label {
+  font-size: 12px;
+  color: var(--ms-text-secondary);
+}
+
+.ms-settings-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 10px;
+  background: var(--ms-bg);
+  color: var(--ms-text);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ms-settings-input::placeholder {
+  color: var(--ms-muted);
+}
+
+.ms-settings-input:hover:not(:disabled) {
+  border-color: var(--ms-teal);
+}
+
+.ms-settings-input:focus {
+  border-color: var(--ms-teal);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-settings-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ms-theme-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ms-muted);
+}
+
+.ms-theme-options {
+  display: flex;
+  gap: 12px;
+}
+
+.ms-theme-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 10px;
+  background: var(--ms-surface);
+  color: var(--ms-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ms-theme-option:hover {
+  border-color: var(--ms-teal);
+}
+
+.ms-theme-option.is-active {
+  border-color: var(--ms-teal);
+  background: var(--ms-teal-soft);
+  color: var(--ms-teal-strong);
+}
+
+.ms-theme-option:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring);
+}
+
+.ms-theme-option__preview {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 34px;
+  height: 24px;
+  padding: 4px;
+  border: 1px solid var(--ms-border-strong);
+  border-radius: 6px;
+}
+
+.ms-theme-option__preview span {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+}
+
+.ms-theme-option__preview--light {
+  background: #f5f5f5;
+}
+
+.ms-theme-option__preview--light span {
+  background: #d8dadd;
+}
+
+.ms-theme-option__preview--dark {
+  background: #141618;
+}
+
+.ms-theme-option__preview--dark span {
+  background: #3a3f47;
+}
+
+.ms-settings-sidebar .ms-settings-card {
+  margin: 0 12px;
+}
+
+.ms-device-workspace,
+.ms-pairing-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px 32px;
+}
+
+.ms-device-workspace__header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ms-device-workspace__header .ms-badge-row {
+  margin-left: auto;
+}
+
+.ms-device-session-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-device-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ms-device-session {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+}
+
+.ms-device-session:hover {
+  background: var(--ms-hover);
+}
+
+.ms-device-session__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ms-device-session__preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ms-muted);
+}
+
+.ms-device-session__time {
+  font-size: 11px;
+  color: var(--ms-muted);
+}
+
+/* Toast */
+
+.ms-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 100;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--ms-toast-bg);
+  color: var(--ms-on-dark);
+  font-size: 12px;
+  box-shadow: var(--ms-shadow-strong);
+  transform: translateX(-50%);
+  word-break: break-word;
+}
+
+/* Image viewer */
+
+.ms-image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px;
+  background: var(--ms-overlay-strong);
+}
+
+.ms-image-viewer__img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  box-shadow: var(--ms-shadow-strong);
+}
+
+.ms-image-viewer__close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
   border: 0;
+  border-radius: 50%;
+  background: var(--ms-overlay-chip);
+  color: var(--ms-on-dark);
 }
 
-@media (max-width: 1180px) {
-  .ms-workbench {
-    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
-  }
-
-  .ms-workbench.is-dock-collapsed {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-
-  .ms-status-panel {
-    grid-column: 1 / -1;
-    position: static;
-  }
+.ms-image-viewer__close:hover {
+  background: var(--ms-overlay-chip-hover);
 }
 
-@media (max-width: 900px) {
-  .ms-appbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+/* Scrollbars */
 
-  .ms-appbar__meta {
-    justify-content: flex-start;
-  }
-
-  .ms-workbench,
-  .ms-workbench.is-dock-collapsed {
-    grid-template-columns: 1fr;
-  }
-
-  .ms-device-dock,
-  .ms-device-dock.is-collapsed {
-    width: 100%;
-  }
-
-  .ms-device-panel.is-collapsed .ms-device-card__compact-state {
-    max-width: none;
-  }
-
-  .ms-workspace-steps {
-    grid-template-columns: 1fr;
-  }
+.ms-conversation-list__items::-webkit-scrollbar,
+.ms-message-list::-webkit-scrollbar {
+  width: 6px;
 }
 
-@media (max-width: 760px) {
-  .ms-app {
-    padding: 8px;
+.ms-conversation-list__items::-webkit-scrollbar-thumb,
+.ms-message-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--ms-scrollbar);
+}
+
+.ms-conversation-list__items::-webkit-scrollbar-track,
+.ms-message-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Responsive */
+
+@media (max-width: 940px) {
+  .ms-im-shell {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: minmax(200px, 38vh) minmax(0, 1fr);
   }
 
-  .ms-shell,
-  .ms-workbench,
-  .ms-device-dock,
+  .ms-nav-rail {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    padding: 12px 4px;
+  }
+
+  .ms-conversation-panel {
+    grid-column: 2;
+    grid-row: 1;
+    border-right: 0;
+    border-bottom: 1px solid var(--ms-border);
+  }
+
   .ms-main-column {
-    gap: 8px;
+    grid-column: 2;
+    grid-row: 2;
   }
 
-  .ms-device-list {
-    display: flex;
-    overflow-x: auto;
-    padding-bottom: 4px;
+  .ms-im-shell--collapsed {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
 
-  .ms-device-card {
-    min-width: 168px;
+  .ms-im-shell--collapsed .ms-main-column {
+    grid-column: 2;
+    grid-row: 1;
   }
 
-  .ms-device-panel.is-collapsed .ms-device-card {
-    min-width: 96px;
+  .ms-settings-panel {
+    padding: 18px 16px 24px;
   }
 
-  .ms-chat-header,
-  .ms-accelerated-card__header,
-  .ms-local-file-card__header,
-  .ms-section-head {
-    display: grid;
+  .ms-message-card {
+    max-width: 82%;
   }
 
-  .ms-button-row,
-  .ms-local-file-card__actions {
-    display: grid;
-  }
-
-  .ms-button {
-    width: 100%;
+  .ms-chat-header {
+    padding: 12px 16px;
   }
 
   .ms-message-list {
-    max-height: 360px;
+    padding: 14px 16px;
   }
+
+  .ms-search-panel {
+    padding: 10px 16px;
+  }
+
+  .ms-chat-notice,
+  .ms-chat-blocker {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .ms-chat-copy,
+  .ms-eyebrow {
+    display: none;
+  }
+
+  .ms-chat-header {
+    gap: 8px;
+  }
+
+  .ms-badge-row {
+    display: none;
+  }
+
+  .ms-pending-attachment {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ms-pending-attachment__actions {
+    justify-content: flex-end;
+  }
+
+  .ms-message-card {
+    max-width: 88%;
+  }
+
+  .ms-pairing-card {
+    width: calc(100% - 24px);
+    margin: 12px auto 16px;
+  }
+}
+
+/* Message selection */
+
+.ms-chat-composer-dock {
+  position: relative;
+}
+
+.ms-selection-toolbar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-surface);
+  box-shadow: var(--ms-shadow);
+}
+
+.ms-selection-toolbar__count {
+  margin-right: auto;
+  color: var(--ms-muted);
+  font-size: 12px;
+}
+
+.ms-message-select {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ms-border);
+  border-radius: 999px;
+  background: var(--ms-surface);
+  color: var(--ms-on-accent);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ms-message-select.is-selected {
+  border-color: var(--ms-teal-strong);
+  background: var(--ms-teal-strong);
+}
+
+.ms-message-card .ms-message-select {
+  align-self: flex-start;
+  margin-bottom: 2px;
+}
+
+.ms-message-card--outgoing .ms-message-select {
+  align-self: flex-end;
+}
+
+.ms-message-row .ms-message-select {
+  align-self: center;
+  margin-inline-end: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1157,8 +2327,7 @@ button {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

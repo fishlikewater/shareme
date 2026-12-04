@@ -1,15 +1,131 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Build shareme desktop app with Wails v3 for one platform.
+# Platforms: windows/amd64, windows/arm64, linux/amd64, linux/arm64,
+#            darwin/amd64, darwin/arm64, darwin/universal.
+# macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc signature).
+
 PLATFORM="${1:-linux/amd64}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+FRONTEND_DIR="$PROJECT_DIR/frontend"
+BACKEND_DIR="$PROJECT_DIR/backend"
+DIST_DIR="$PROJECT_DIR/dist"
 
 echo "=== Building shareme desktop for $PLATFORM ==="
 
-cd "$PROJECT_DIR/backend"
+resolve_version() {
+    local v
+    v="$(git -C "$PROJECT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+    v="${v#v}"
+    if [ -z "$v" ]; then
+        v="0.0.0"
+    fi
+    echo "$v"
+}
 
-go run github.com/wailsapp/wails/v2/cmd/wails@v2.12.0 build -platform "$PLATFORM"
+build_macos_icns() {
+    local out="$1"
+    local src="$SCRIPT_DIR/windows/app-icon.png"
+    local work
+    work="$(mktemp -d)"
+    local iconset="$work/Shareme.iconset"
+    mkdir -p "$iconset"
+    local size
+    for size in 16 32 128 256 512; do
+        sips -z "$size" "$size" "$src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+        sips -z "$((size * 2))" "$((size * 2))" "$src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$out"
+    rm -rf "$work"
+}
 
-echo "=== Build complete: backend/build/bin/ ==="
+assemble_macos_app() {
+    local binary="$1"
+    local app="$BACKEND_DIR/build/bin/shareme.app"
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$binary" "$app/Contents/MacOS/shareme"
+    chmod +x "$app/Contents/MacOS/shareme"
+    sed "s/__VERSION__/$(resolve_version)/g" "$SCRIPT_DIR/darwin/Info.plist" \
+        > "$app/Contents/Info.plist"
+    build_macos_icns "$app/Contents/Resources/Shareme.icns"
+    codesign --force --deep --sign - "$app"
+    echo "=== Build complete: backend/build/bin/shareme.app ==="
+}
 
+if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
+    npm --prefix "$FRONTEND_DIR" ci
+fi
+npm --prefix "$FRONTEND_DIR" run build
+
+mkdir -p "$BACKEND_DIR/build/bin"
+
+case "$PLATFORM" in
+    windows/amd64)
+        SYSO_TARGET="$BACKEND_DIR/rsrc_windows_amd64.syso"
+        cp "$SCRIPT_DIR/windows/rsrc_windows_amd64.syso" "$SYSO_TARGET"
+        cleanup() { rm -f "$SYSO_TARGET"; }
+        trap cleanup EXIT
+
+        (
+            cd "$BACKEND_DIR"
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui" \
+                -o build/bin/shareme.exe .
+        )
+
+        cleanup
+        trap - EXIT
+        echo "=== Build complete: backend/build/bin/shareme.exe ==="
+        ;;
+    windows/arm64)
+        (
+            cd "$BACKEND_DIR"
+            GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui" \
+                -o build/bin/shareme.exe .
+        )
+        echo "=== Build complete: backend/build/bin/shareme.exe ==="
+        ;;
+    linux/amd64|linux/arm64)
+        arch="${PLATFORM##*/}"
+        (
+            cd "$BACKEND_DIR"
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
+                go build -tags "wails3 production gtk3" -trimpath -ldflags "-w -s" \
+                -o build/bin/shareme .
+        )
+        echo "=== Build complete: backend/build/bin/shareme ==="
+        ;;
+    darwin/amd64|darwin/arm64)
+        arch="${PLATFORM##*/}"
+        mkdir -p "$DIST_DIR"
+        (
+            cd "$BACKEND_DIR"
+            GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s" \
+                -o "$DIST_DIR/shareme-darwin-${arch}" .
+        )
+        assemble_macos_app "$DIST_DIR/shareme-darwin-${arch}"
+        ;;
+    darwin/universal)
+        mkdir -p "$DIST_DIR"
+        for arch in amd64 arm64; do
+            (
+                cd "$BACKEND_DIR"
+                GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
+                    go build -tags "wails3 production" -trimpath -ldflags "-w -s" \
+                    -o "$DIST_DIR/shareme-darwin-${arch}" .
+            )
+        done
+        lipo -create -output "$DIST_DIR/shareme-darwin-universal" \
+            "$DIST_DIR/shareme-darwin-amd64" "$DIST_DIR/shareme-darwin-arm64"
+        assemble_macos_app "$DIST_DIR/shareme-darwin-universal"
+        ;;
+    *)
+        echo "Unsupported platform: $PLATFORM" >&2
+        exit 1
+        ;;
+esac

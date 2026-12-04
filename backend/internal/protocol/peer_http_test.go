@@ -56,6 +56,7 @@ func TestHTTPPeerTransportStartPairingPostsJSON(t *testing.T) {
 	response, err := transport.StartPairing(context.Background(), discovery.PeerRecord{
 		LastKnownAddr: server.Listener.Addr().String(),
 	}, PairingStartRequest{
+		ProtocolVersion:      "2",
 		PairingID:            "pair-1",
 		InitiatorDeviceID:    "local-1",
 		InitiatorDeviceName:  "my-pc",
@@ -89,6 +90,7 @@ func TestPeerHTTPServerDelegatesPairingRequests(t *testing.T) {
 	server := NewPeerHTTPServer(handler)
 	state, fingerprint := newPeerTLSState(t)
 	startBody, _ := json.Marshal(PairingStartRequest{
+		ProtocolVersion:      "2",
 		PairingID:            "pair-2",
 		InitiatorDeviceID:    "peer-2",
 		InitiatorDeviceName:  "peer-two",
@@ -104,6 +106,7 @@ func TestPeerHTTPServerDelegatesPairingRequests(t *testing.T) {
 	}
 
 	confirmBody, _ := json.Marshal(PairingConfirmRequest{
+		ProtocolVersion:      "2",
 		PairingID:            "pair-2",
 		ConfirmerDeviceID:    "peer-2",
 		ConfirmerFingerprint: fingerprint,
@@ -153,6 +156,7 @@ func TestPeerHTTPServerRejectsPairingStartWhenFingerprintDoesNotMatchClientCerti
 	state, _ := newPeerTLSState(t)
 
 	body, err := json.Marshal(PairingStartRequest{
+		ProtocolVersion:      "2",
 		PairingID:            "pair-mismatch",
 		InitiatorDeviceID:    "peer-2",
 		InitiatorDeviceName:  "peer-two",
@@ -1404,4 +1408,119 @@ func (r *minimumReadBufferReader) Read(buffer []byte) (int, error) {
 func sessionTestSHA256Hex(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+type fakeIdentityHandler struct {
+	fakePairingHandler
+	identity IdentityResponse
+}
+
+func (f *fakeIdentityHandler) LocalIdentity(context.Context) (IdentityResponse, error) {
+	return f.identity, nil
+}
+
+func TestPeerHTTPServerServesIdentity(t *testing.T) {
+	handler := &fakeIdentityHandler{
+		identity: IdentityResponse{
+			ProtocolVersion: "2",
+			DeviceID:        "peer-9",
+			DeviceName:      "peer-nine",
+			Fingerprint:     "fingerprint-nine",
+			AgentTCPPort:    19090,
+		},
+	}
+	server := NewPeerHTTPServer(handler)
+	state, _ := newPeerTLSState(t)
+
+	request := httptest.NewRequest(http.MethodGet, "/peer/identity", nil)
+	request.TLS = state
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("unexpected identity status: %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var identity IdentityResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&identity); err != nil {
+		t.Fatalf("decode identity: %v", err)
+	}
+	if identity.DeviceID != "peer-9" || identity.ProtocolVersion != "2" || identity.AgentTCPPort != 19090 {
+		t.Fatalf("unexpected identity: %#v", identity)
+	}
+}
+
+func TestPeerHTTPServerIdentityRequiresClientCertificate(t *testing.T) {
+	handler := &fakeIdentityHandler{identity: IdentityResponse{DeviceID: "peer-9"}}
+	server := NewPeerHTTPServer(handler)
+
+	request := httptest.NewRequest(http.MethodGet, "/peer/identity", nil)
+	recorder := httptest.NewRecorder()
+	server.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", recorder.Code)
+	}
+}
+
+func TestHTTPPeerTransportProbeIdentity(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/peer/identity" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(IdentityResponse{
+			ProtocolVersion: "2",
+			DeviceID:        "peer-3",
+			DeviceName:      "peer-three",
+			Fingerprint:     "fp-3",
+			AgentTCPPort:    19090,
+		})
+	}))
+	defer server.Close()
+
+	transport := NewHTTPPeerTransport(HTTPPeerTransportOptions{HTTPClient: server.Client(), Scheme: "http"})
+	identity, err := transport.ProbeIdentity(context.Background(), server.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("unexpected probe error: %v", err)
+	}
+	if identity.DeviceID != "peer-3" || identity.ProtocolVersion != "2" {
+		t.Fatalf("unexpected identity: %#v", identity)
+	}
+}
+
+func TestPeerHTTPServerRejectsPairingProtocolMismatch(t *testing.T) {
+	handler := &fakePairingHandler{}
+	server := NewPeerHTTPServer(handler)
+	state, fingerprint := newPeerTLSState(t)
+
+	startBody, _ := json.Marshal(PairingStartRequest{
+		ProtocolVersion:      "1",
+		PairingID:            "pair-2",
+		InitiatorDeviceID:    "peer-2",
+		InitiatorDeviceName:  "peer-two",
+		InitiatorFingerprint: fingerprint,
+		InitiatorNonce:       "nonce-a",
+	})
+	startRequest := httptest.NewRequest(http.MethodPost, "/peer/pairings/start", bytes.NewReader(startBody))
+	startRequest.TLS = state
+	startRecorder := httptest.NewRecorder()
+	server.ServeHTTP(startRecorder, startRequest)
+	if startRecorder.Code != http.StatusConflict {
+		t.Fatalf("unexpected start status: %d", startRecorder.Code)
+	}
+
+	confirmBody, _ := json.Marshal(PairingConfirmRequest{
+		ProtocolVersion:      "1",
+		PairingID:            "pair-2",
+		ConfirmerDeviceID:    "peer-2",
+		ConfirmerFingerprint: fingerprint,
+		Confirmed:            true,
+	})
+	confirmRequest := httptest.NewRequest(http.MethodPost, "/peer/pairings/confirm", bytes.NewReader(confirmBody))
+	confirmRequest.TLS = state
+	confirmRecorder := httptest.NewRecorder()
+	server.ServeHTTP(confirmRecorder, confirmRequest)
+	if confirmRecorder.Code != http.StatusConflict {
+		t.Fatalf("unexpected confirm status: %d", confirmRecorder.Code)
+	}
 }

@@ -20,70 +20,70 @@ import (
 	"shareme/backend/internal/api"
 	appruntime "shareme/backend/internal/app"
 	"shareme/backend/internal/config"
+	"shareme/backend/internal/device"
+	"shareme/backend/internal/security"
 )
 
-func TestRunReturnsConfigError(t *testing.T) {
-	expectedErr := errors.New("bad config")
+func TestRunReturnsBootError(t *testing.T) {
+	expectedErr := errors.New("boot failed")
 
-	err := run(context.Background(), discardLogger(), func() (config.AppConfig, error) {
-		return config.AppConfig{}, expectedErr
-	}, func(config.AppConfig, *log.Logger, *api.EventBus) runtimeHost {
-		t.Fatal("host factory should not be called")
-		return nil
-	}, func(config.AppConfig, *log.Logger, runtimeHost, *api.EventBus) localUIHost {
+	err := run(context.Background(), discardLogger(), func(context.Context) (runtimeProcess, error) {
+		return nil, expectedErr
+	}, func(runtimeProcess, *log.Logger) localUIHost {
 		t.Fatal("local ui factory should not be called")
 		return nil
 	})
 
 	if !errors.Is(err, expectedErr) {
-		t.Fatalf("expected config error, got %v", err)
+		t.Fatalf("expected boot error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "boot runtime process") {
+		t.Fatalf("expected boot error context, got %v", err)
 	}
 }
 
-func TestRunReturnsStartError(t *testing.T) {
-	expectedErr := errors.New("start failed")
-	host := &stubRuntimeHost{
-		startErr: expectedErr,
-		errs:     make(chan error),
+func TestRunReturnsLocalUIStartErrorAndClosesProcess(t *testing.T) {
+	expectedErr := errors.New("ui start failed")
+	process := &stubRuntimeProcess{
+		errs: make(chan error),
 	}
 
-	err := run(context.Background(), discardLogger(), func() (config.AppConfig, error) {
-		return config.AppConfig{DeviceName: "agent"}, nil
-	}, func(config.AppConfig, *log.Logger, *api.EventBus) runtimeHost {
-		return host
-	}, func(config.AppConfig, *log.Logger, runtimeHost, *api.EventBus) localUIHost {
-		t.Fatal("local ui factory should not be called")
-		return nil
+	err := run(context.Background(), discardLogger(), func(context.Context) (runtimeProcess, error) {
+		return process, nil
+	}, func(runtimeProcess, *log.Logger) localUIHost {
+		return &stubLocalUIHost{startErr: expectedErr}
 	})
 
 	if !errors.Is(err, expectedErr) {
-		t.Fatalf("expected start error, got %v", err)
+		t.Fatalf("expected local ui start error, got %v", err)
 	}
-	if host.closeCalls != 0 {
-		t.Fatalf("expected host.Close not to be called on start failure, got %d", host.closeCalls)
+	if !strings.Contains(err.Error(), "start localhost web ui") {
+		t.Fatalf("expected local ui error context, got %v", err)
+	}
+	if process.closeCalls != 1 {
+		t.Fatalf("expected process.Close to be called once, got %d", process.closeCalls)
 	}
 }
 
-func TestRunClosesHostOnContextCancel(t *testing.T) {
+func TestRunClosesProcessOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	host := &stubRuntimeHost{
+	process := &stubRuntimeProcess{
+		cfg: config.AppConfig{
+			DeviceName:          "office-pc",
+			DataDir:             "C:/shareme",
+			AgentTCPPort:        19090,
+			LocalHTTPPort:       52350,
+			DiscoveryUDPPort:    19091,
+			AcceleratedDataPort: 19092,
+		},
 		errs: make(chan error),
 	}
 	done := make(chan error, 1)
 
 	go func() {
-		done <- run(ctx, discardLogger(), func() (config.AppConfig, error) {
-			return config.AppConfig{
-				DeviceName:          "office-pc",
-				DataDir:             "C:/shareme",
-				AgentTCPPort:        19090,
-				LocalHTTPPort:       52350,
-				DiscoveryUDPPort:    19091,
-				AcceleratedDataPort: 19092,
-			}, nil
-		}, func(config.AppConfig, *log.Logger, *api.EventBus) runtimeHost {
-			return host
-		}, func(config.AppConfig, *log.Logger, runtimeHost, *api.EventBus) localUIHost {
+		done <- run(ctx, discardLogger(), func(context.Context) (runtimeProcess, error) {
+			return process, nil
+		}, func(runtimeProcess, *log.Logger) localUIHost {
 			return &stubLocalUIHost{url: "http://127.0.0.1:52350/"}
 		})
 	}()
@@ -93,30 +93,21 @@ func TestRunClosesHostOnContextCancel(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("expected nil error on context cancel, got %v", err)
 	}
-	if host.closeCalls != 1 {
-		t.Fatalf("expected host.Close to be called once, got %d", host.closeCalls)
+	if process.closeCalls != 1 {
+		t.Fatalf("expected process.Close to be called once, got %d", process.closeCalls)
 	}
 }
 
-func TestRunReturnsAsyncErrorAndClosesHost(t *testing.T) {
+func TestRunReturnsAsyncErrorAndClosesProcess(t *testing.T) {
 	expectedErr := errors.New("async failed")
-	host := &stubRuntimeHost{
+	process := &stubRuntimeProcess{
 		errs: make(chan error, 1),
 	}
-	host.errs <- expectedErr
+	process.errs <- expectedErr
 
-	err := run(context.Background(), discardLogger(), func() (config.AppConfig, error) {
-		return config.AppConfig{
-			DeviceName:          "office-pc",
-			DataDir:             "C:/shareme",
-			AgentTCPPort:        19090,
-			LocalHTTPPort:       52350,
-			DiscoveryUDPPort:    19091,
-			AcceleratedDataPort: 19092,
-		}, nil
-	}, func(config.AppConfig, *log.Logger, *api.EventBus) runtimeHost {
-		return host
-	}, func(config.AppConfig, *log.Logger, runtimeHost, *api.EventBus) localUIHost {
+	err := run(context.Background(), discardLogger(), func(context.Context) (runtimeProcess, error) {
+		return process, nil
+	}, func(runtimeProcess, *log.Logger) localUIHost {
 		return &stubLocalUIHost{url: "http://127.0.0.1:52350/"}
 	})
 
@@ -126,8 +117,8 @@ func TestRunReturnsAsyncErrorAndClosesHost(t *testing.T) {
 	if !strings.Contains(err.Error(), "runtime host async error") {
 		t.Fatalf("expected async error context, got %v", err)
 	}
-	if host.closeCalls != 1 {
-		t.Fatalf("expected host.Close to be called once, got %d", host.closeCalls)
+	if process.closeCalls != 1 {
+		t.Fatalf("expected process.Close to be called once, got %d", process.closeCalls)
 	}
 }
 
@@ -135,7 +126,17 @@ func TestRunLogsLocalhostWebUIAddress(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	runtimeHostStub := &stubRuntimeHost{errs: make(chan error)}
+	process := &stubRuntimeProcess{
+		cfg: config.AppConfig{
+			DeviceName:          "office-pc",
+			DataDir:             "C:/shareme",
+			AgentTCPPort:        19090,
+			LocalHTTPPort:       52350,
+			DiscoveryUDPPort:    19091,
+			AcceleratedDataPort: 19092,
+		},
+		errs: make(chan error),
+	}
 	localUIHostStub := &stubLocalUIHost{url: "http://127.0.0.1:52350/"}
 	var output bytes.Buffer
 	logger := log.New(&output, "", 0)
@@ -145,18 +146,8 @@ func TestRunLogsLocalhostWebUIAddress(t *testing.T) {
 		done <- run(
 			ctx,
 			logger,
-			func() (config.AppConfig, error) {
-				return config.AppConfig{
-					DeviceName:          "office-pc",
-					DataDir:             "C:/shareme",
-					AgentTCPPort:        19090,
-					LocalHTTPPort:       52350,
-					DiscoveryUDPPort:    19091,
-					AcceleratedDataPort: 19092,
-				}, nil
-			},
-			func(config.AppConfig, *log.Logger, *api.EventBus) runtimeHost { return runtimeHostStub },
-			func(config.AppConfig, *log.Logger, runtimeHost, *api.EventBus) localUIHost { return localUIHostStub },
+			func(context.Context) (runtimeProcess, error) { return process, nil },
+			func(runtimeProcess, *log.Logger) localUIHost { return localUIHostStub },
 		)
 	}()
 
@@ -181,6 +172,7 @@ func TestHeadlessProcessSmoke(t *testing.T) {
 	localHTTPPort := reserveTCPPort(t)
 	acceleratedPort := reserveTCPPort(t)
 	discoveryPort := reserveUDPPort(t)
+	apiPort := reserveTCPPort(t)
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestHeadlessProcessSmoke")
 	cmd.Env = append(os.Environ(),
@@ -192,6 +184,8 @@ func TestHeadlessProcessSmoke(t *testing.T) {
 		"SHAREME_DISCOVERY_UDP_PORT="+strconv.Itoa(discoveryPort),
 		"SHAREME_DISCOVERY_LISTEN_ADDR=127.0.0.1:"+strconv.Itoa(discoveryPort),
 		"SHAREME_DISCOVERY_BROADCAST_ADDR=127.0.0.1:"+strconv.Itoa(discoveryPort),
+		"SHAREME_API_LISTEN_ADDR=127.0.0.1:"+strconv.Itoa(apiPort),
+		"SHAREME_API_TOKEN=smoke-token",
 	)
 
 	var output bytes.Buffer
@@ -221,6 +215,36 @@ func TestHeadlessProcessSmoke(t *testing.T) {
 	waitForPath(t, filepath.Join(dataDir, "local-device.json"), 8*time.Second, &output)
 	waitForPath(t, filepath.Join(dataDir, "shareme.db"), 8*time.Second, &output)
 	waitForHTTPReady(t, "http://127.0.0.1:"+strconv.Itoa(localHTTPPort)+"/api/bootstrap", 8*time.Second, &output)
+
+	// 服务端 TLS 要求客户端证书，curl/PowerShell 的 Schannel 不接受 Ed25519
+	// 证书，因此用与集成测试一致的 Go HTTPS 客户端验证 REST 端点。
+	localDevice, err := device.EnsureLocalDevice(filepath.Join(dataDir, "local-device.json"), "headless-smoke")
+	if err != nil {
+		t.Fatalf("load local device: %v", err)
+	}
+	clientCertificate, err := security.BuildTLSCertificate(localDevice)
+	if err != nil {
+		t.Fatalf("build client certificate: %v", err)
+	}
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: security.NewClientTLSConfig(clientCertificate, ""),
+		},
+		Timeout: 5 * time.Second,
+	}
+	apiBase := "https://127.0.0.1:" + strconv.Itoa(apiPort)
+
+	waitForHTTPSStatus(t, client, apiBase+"/v1/health", "", http.StatusOK, 8*time.Second, &output)
+	waitForHTTPSStatus(t, client, apiBase+"/v1/bootstrap", "Bearer smoke-token", http.StatusOK, 8*time.Second, &output)
+
+	response, err := client.Get(apiBase + "/v1/bootstrap")
+	if err != nil {
+		t.Fatalf("bootstrap without token: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", response.StatusCode)
+	}
 
 	assertProcessStillRunning(t, exitCh, &output)
 	time.Sleep(300 * time.Millisecond)
@@ -261,6 +285,31 @@ func waitForHTTPReady(t *testing.T, url string, timeout time.Duration, output *b
 	}
 
 	t.Fatalf("url %s was not ready in time\noutput:\n%s", url, output.String())
+}
+
+func waitForHTTPSStatus(t *testing.T, client *http.Client, url string, authorization string, status int, timeout time.Duration, output *bytes.Buffer) {
+	t.Helper()
+
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		request, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatalf("build request for %s: %v", url, err)
+		}
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		response, err := client.Do(request)
+		if err == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == status {
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	t.Fatalf("url %s did not return %d in time\noutput:\n%s", url, status, output.String())
 }
 
 func assertProcessStillRunning(t *testing.T, exitCh <-chan error, output *bytes.Buffer) {
@@ -305,37 +354,44 @@ func reserveUDPPort(t *testing.T) int {
 	return addr.Port
 }
 
-type stubRuntimeHost struct {
+type stubRuntimeProcess struct {
 	mu         sync.Mutex
-	startErr   error
+	cfg        config.AppConfig
 	errs       chan error
+	bus        *api.EventBus
+	runtimeSvc *appruntime.RuntimeService
 	closeCalls int
 }
 
-func (s *stubRuntimeHost) Start(context.Context) error {
-	return s.startErr
-}
-
-func (s *stubRuntimeHost) Close(context.Context) error {
+func (s *stubRuntimeProcess) Close(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeCalls++
 	return nil
 }
 
-func (s *stubRuntimeHost) Errors() <-chan error {
+func (s *stubRuntimeProcess) Errors() <-chan error {
 	return s.errs
 }
 
-func (s *stubRuntimeHost) RuntimeService() *appruntime.RuntimeService {
-	return nil
+func (s *stubRuntimeProcess) RuntimeService() *appruntime.RuntimeService {
+	return s.runtimeSvc
+}
+
+func (s *stubRuntimeProcess) Bus() *api.EventBus {
+	return s.bus
+}
+
+func (s *stubRuntimeProcess) Config() config.AppConfig {
+	return s.cfg
 }
 
 type stubLocalUIHost struct {
-	url string
+	url      string
+	startErr error
 }
 
-func (s *stubLocalUIHost) Start(context.Context) error { return nil }
+func (s *stubLocalUIHost) Start(context.Context) error { return s.startErr }
 
 func (s *stubLocalUIHost) Close(context.Context) error { return nil }
 

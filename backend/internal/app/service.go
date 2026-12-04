@@ -2,21 +2,23 @@ package app
 
 import (
 	"context"
-	"os"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"shareme/backend/internal/config"
+	"shareme/backend/internal/device"
 	"shareme/backend/internal/diagnostics"
 	"shareme/backend/internal/discovery"
 	"shareme/backend/internal/domain"
@@ -39,41 +41,63 @@ const (
 )
 
 type PeerSnapshot struct {
-	DeviceID      string `json:"deviceId"`
-	DeviceName    string `json:"deviceName"`
-	Trusted       bool   `json:"trusted"`
-	Online        bool   `json:"online"`
-	Reachable     bool   `json:"reachable"`
-	AgentTCPPort  int    `json:"agentTcpPort"`
-	LastKnownAddr string `json:"lastKnownAddr,omitempty"`
+	DeviceID        string `json:"deviceId"`
+	DeviceName      string `json:"deviceName"`
+	RemarkName      string `json:"remarkName,omitempty"`
+	Pinned          bool   `json:"pinned"`
+	Trusted         bool   `json:"trusted"`
+	Online          bool   `json:"online"`
+	Reachable       bool   `json:"reachable"`
+	AgentTCPPort    int    `json:"agentTcpPort"`
+	ProtocolVersion string `json:"protocolVersion,omitempty"`
+	Compatible      bool   `json:"compatible"`
+	LastKnownAddr   string `json:"lastKnownAddr,omitempty"`
+}
+
+type PeerRemovedSnapshot struct {
+	DeviceID string `json:"deviceId"`
 }
 
 type PairingSnapshot struct {
-	PairingID      string `json:"pairingId"`
-	PeerDeviceID   string `json:"peerDeviceId"`
-	PeerDeviceName string `json:"peerDeviceName"`
-	ShortCode      string `json:"shortCode"`
-	Status         string `json:"status"`
+	PairingID        string `json:"pairingId"`
+	PeerDeviceID     string `json:"peerDeviceId"`
+	PeerDeviceName   string `json:"peerDeviceName"`
+	ShortCode        string `json:"shortCode"`
+	Status           string `json:"status"`
+	ExpiresAt        string `json:"expiresAt,omitempty"`
+	Initiator        bool   `json:"initiator"`
+	LocalAccepted    bool   `json:"localAccepted"`
+	PeerFingerprint  string `json:"peerFingerprint,omitempty"`
+	LocalFingerprint string `json:"localFingerprint,omitempty"`
 }
 
 type ConversationSnapshot struct {
 	ConversationID string `json:"conversationId"`
 	PeerDeviceID   string `json:"peerDeviceId"`
 	PeerDeviceName string `json:"peerDeviceName"`
+	Name           string `json:"name,omitempty"`
+	UpdatedAt      string `json:"updatedAt,omitempty"`
+	UnreadCount    int    `json:"unreadCount"`
+	LastReadAt     string `json:"lastReadAt,omitempty"`
 	HasMoreHistory bool   `json:"hasMoreHistory"`
 	NextCursor     string `json:"nextCursor,omitempty"`
+}
+
+type ConversationRemovedSnapshot struct {
+	ConversationID string `json:"conversationId"`
 }
 
 type MessageSnapshot struct {
 	MessageID      string `json:"messageId"`
 	ConversationID string `json:"conversationId"`
+	PeerDeviceID   string `json:"peerDeviceId,omitempty"`
 	Direction      string `json:"direction"`
 	Kind           string `json:"kind"`
 	Body           string `json:"body"`
 	Status         string `json:"status"`
 	CreatedAt      string `json:"createdAt"`
-	FilePath   string `json:"filePath,omitempty"`
-	FileExists bool   `json:"fileExists,omitempty"`
+	FilePath       string `json:"filePath,omitempty"`
+	FileExists     bool   `json:"fileExists,omitempty"`
 }
 
 type TransferSnapshot struct {
@@ -101,16 +125,35 @@ type BootstrapSnapshot struct {
 	Transfers       []TransferSnapshot     `json:"transfers"`
 }
 
+type SettingsSnapshot struct {
+	DeviceName          string `json:"deviceName"`
+	DownloadDir         string `json:"downloadDir"`
+	MaxAutoAcceptFileMB int64  `json:"maxAutoAcceptFileMB"`
+}
+
 type Store interface {
 	LoadLocalDevice() (domain.LocalDevice, bool, error)
+	SaveLocalDevice(device domain.LocalDevice) error
 	ListTrustedPeers() ([]domain.Peer, error)
 	UpsertTrustedPeer(peer domain.Peer) error
+	UpdatePeerRemark(deviceID string, remarkName string) error
+	UpdatePeerPinned(deviceID string, pinned bool) error
 	EnsureConversation(peerDeviceID string) (domain.Conversation, error)
+	GetConversation(conversationID string) (domain.Conversation, bool, error)
+	CreateConversation(peerDeviceID string, name string) (domain.Conversation, error)
+	RenameConversation(conversationID string, name string) error
 	ListConversations() ([]domain.Conversation, error)
+	CountUnreadByConversation() (map[string]int, error)
+	MarkConversationRead(conversationID string) (time.Time, error)
 	SaveMessage(message domain.Message) error
 	SaveMessageWithTransfer(message domain.Message, transfer domain.Transfer) error
 	ListMessages(conversationID string) ([]domain.Message, error)
 	ListMessagesPage(conversationID string, before domain.MessageBoundary, limit int) ([]domain.Message, bool, domain.MessageBoundary, error)
+	ListMessagesEndingAt(conversationID string, ending domain.MessageBoundary, limit int) ([]domain.Message, bool, domain.MessageBoundary, error)
+	SearchMessages(conversationID string, query string, limit int) ([]domain.Message, error)
+	RemoveMessages(ctx context.Context, conversationID string, messageIDs []string) error
+	RemovePeerCascade(ctx context.Context, deviceID string) ([]string, error)
+	RemoveConversationCascade(ctx context.Context, conversationID string) error
 	RemoveMessage(ctx context.Context, messageID string) error
 	SaveTransfer(transfer domain.Transfer) error
 	ListTransfers() ([]domain.Transfer, error)
@@ -123,11 +166,25 @@ type Service interface {
 	Bootstrap() (BootstrapSnapshot, error)
 	StartPairing(ctx context.Context, peerDeviceID string) (PairingSnapshot, error)
 	ConfirmPairing(ctx context.Context, pairingID string) (PairingSnapshot, error)
-	SendTextMessage(ctx context.Context, peerDeviceID string, body string) (MessageSnapshot, error)
-	SendFile(ctx context.Context, peerDeviceID string, fileName string, fileSize int64, content io.Reader) (TransferSnapshot, error)
+	AcceptPairing(ctx context.Context, pairingID string) (PairingSnapshot, error)
+	RejectPairing(ctx context.Context, pairingID string) (PairingSnapshot, error)
+	SendTextMessage(ctx context.Context, conversationID string, body string) (MessageSnapshot, error)
+	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (TransferSnapshot, error)
 	PickLocalFile(ctx context.Context) (LocalFileSnapshot, error)
-	SendAcceleratedFile(ctx context.Context, peerDeviceID string, localFileID string) (TransferSnapshot, error)
+	SendAcceleratedFile(ctx context.Context, conversationID string, localFileID string) (TransferSnapshot, error)
 	ListMessageHistory(ctx context.Context, conversationID string, beforeCursor string) (MessageHistoryPageSnapshot, error)
+	ListMessageHistoryEndingAt(ctx context.Context, conversationID string, endingAtCursor string) (MessageHistoryPageSnapshot, error)
+	SearchMessages(ctx context.Context, conversationID string, query string) (MessageSearchPageSnapshot, error)
+	CreateConversation(ctx context.Context, peerDeviceID string, name string) (ConversationSnapshot, error)
+	SetConversationName(ctx context.Context, conversationID string, name string) (ConversationSnapshot, error)
+	RemoveMessages(ctx context.Context, conversationID string, messageIDs []string) (ConversationSnapshot, error)
+	GetSettings() (SettingsSnapshot, error)
+	UpdateSettings(settings SettingsSnapshot) (SettingsSnapshot, error)
+	DeletePeer(ctx context.Context, deviceID string) error
+	DeleteConversation(ctx context.Context, conversationID string) error
+	SetPeerRemark(ctx context.Context, deviceID string, remarkName string) (PeerSnapshot, error)
+	SetPeerPinned(ctx context.Context, deviceID string, pinned bool) (PeerSnapshot, error)
+	MarkConversationRead(ctx context.Context, conversationID string) (ConversationSnapshot, error)
 	RemoveMessage(ctx context.Context, messageID string) error
 }
 
@@ -143,9 +200,14 @@ func (f EventPublisherFunc) Publish(kind string, payload any) {
 
 type PairingManager interface {
 	ListPairings() []session.PairingSession
-	StartPairing(draft session.PairingDraft) session.PairingSession
+	StartOutgoingPairing(localDeviceID string, draft session.PairingDraft) (session.PairingSession, error)
+	StartIncomingPairing(localDeviceID string, draft session.PairingDraft) (session.PairingSession, string, error)
+	AcceptPairing(pairingID string) (session.PairingSession, error)
 	MarkLocalConfirmed(pairingID string) (session.PairingSession, error)
 	MarkRemoteConfirmed(pairingID string) (session.PairingSession, error)
+	MarkRejected(pairingID string) (session.PairingSession, error)
+	CancelPairing(pairingID string)
+	PruneExpired(now time.Time)
 	GetPairing(pairingID string) (session.PairingSession, bool)
 }
 
@@ -155,6 +217,7 @@ type PeerTransport interface {
 	SendHeartbeat(ctx context.Context, peer discovery.PeerRecord, request protocol.HeartbeatRequest) (protocol.HeartbeatResponse, error)
 	SendTextMessage(ctx context.Context, peer discovery.PeerRecord, request protocol.TextMessageRequest) (protocol.AckResponse, error)
 	SendFile(ctx context.Context, peer discovery.PeerRecord, request protocol.FileTransferRequest, content io.Reader) (protocol.FileTransferResponse, error)
+	ProbeIdentity(ctx context.Context, addr string) (protocol.IdentityResponse, error)
 }
 
 type RuntimeDeps struct {
@@ -193,6 +256,11 @@ type RuntimeService struct {
 	incomingTransferSessionTimeout time.Duration
 	heartbeatMu                    sync.Mutex
 	heartbeatFailures              map[string]int
+
+	settingsMu        sync.RWMutex
+	downloadDir       string
+	maxAutoAcceptMB   int64
+	deviceNameUpdater func(string)
 
 	overrideMu sync.RWMutex
 	overrides  map[string]domain.Transfer
@@ -266,6 +334,8 @@ func NewRuntimeService(deps RuntimeDeps) *RuntimeService {
 		heartbeatTimeout:               deps.HeartbeatTimeout,
 		heartbeatFailureThreshold:      deps.HeartbeatFailureThreshold,
 		incomingTransferSessionTimeout: deps.IncomingTransferSessionTimeout,
+		downloadDir:                    deps.Config.DefaultDownloadDir,
+		maxAutoAcceptMB:                deps.Config.MaxAutoAcceptFileMB,
 		heartbeatFailures:              make(map[string]int),
 		overrides:                      make(map[string]domain.Transfer),
 		incomingTransferSession:        make(map[string]*incomingTransferSession),
@@ -297,17 +367,23 @@ func (s *RuntimeService) Bootstrap() (BootstrapSnapshot, error) {
 	if err != nil {
 		return BootstrapSnapshot{}, fmt.Errorf("list conversations: %w", err)
 	}
+	unreadCounts, err := s.store.CountUnreadByConversation()
+	if err != nil {
+		return BootstrapSnapshot{}, fmt.Errorf("count unread messages: %w", err)
+	}
 	transfers, err := s.store.ListTransfers()
 	if err != nil {
 		return BootstrapSnapshot{}, fmt.Errorf("list transfers: %w", err)
 	}
 
+	s.discovery.Prune(10*time.Minute, time.Now().UTC())
+	s.pairings.PruneExpired(time.Now().UTC())
 	peerSnapshots := mergePeerSnapshots(trustedPeers, s.discovery.List())
 	messageSnapshots, historyWindows, err := s.mapMessageSnapshots(conversations)
 	if err != nil {
 		return BootstrapSnapshot{}, fmt.Errorf("list messages: %w", err)
 	}
-	conversationSnapshots := mapConversationSnapshots(conversations, peerSnapshots, historyWindows)
+	conversationSnapshots := mapConversationSnapshots(conversations, peerSnapshots, historyWindows, unreadCounts)
 	discoveryStatus := "broadcast-pending"
 	for _, discoveredPeer := range s.discovery.List() {
 		if discoveredPeer.Online || discoveredPeer.Reachable {
@@ -331,6 +407,431 @@ func (s *RuntimeService) RemoveMessage(ctx context.Context, messageID string) er
 	return s.store.RemoveMessage(ctx, messageID)
 }
 
+const maxLocalDeviceNameLength = 32
+
+func (s *RuntimeService) SetLocalDeviceNameUpdater(updater func(string)) {
+	s.settingsMu.Lock()
+	s.deviceNameUpdater = updater
+	s.settingsMu.Unlock()
+}
+
+func (s *RuntimeService) runtimeDownloadDir() string {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.downloadDir
+}
+
+func (s *RuntimeService) maxAutoAcceptFileMB() int64 {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.maxAutoAcceptMB
+}
+
+func (s *RuntimeService) ensureIncomingFileAllowed(fileSize int64) error {
+	limitMB := s.maxAutoAcceptFileMB()
+	if limitMB > 0 && fileSize > limitMB<<20 {
+		return fmt.Errorf("文件大小超过自动接收上限 %d MB", limitMB)
+	}
+	return nil
+}
+
+func (s *RuntimeService) GetSettings() (SettingsSnapshot, error) {
+	localDevice, ok, err := s.store.LoadLocalDevice()
+	if err != nil {
+		return SettingsSnapshot{}, fmt.Errorf("load local device: %w", err)
+	}
+	if !ok {
+		return SettingsSnapshot{}, fmt.Errorf("local device not initialized")
+	}
+	return SettingsSnapshot{
+		DeviceName:          localDevice.DeviceName,
+		DownloadDir:         s.runtimeDownloadDir(),
+		MaxAutoAcceptFileMB: s.maxAutoAcceptFileMB(),
+	}, nil
+}
+
+func (s *RuntimeService) UpdateSettings(settings SettingsSnapshot) (SettingsSnapshot, error) {
+	deviceName := strings.TrimSpace(settings.DeviceName)
+	if deviceName == "" {
+		return SettingsSnapshot{}, fmt.Errorf("设备名不能为空")
+	}
+	if utf8.RuneCountInString(deviceName) > maxLocalDeviceNameLength {
+		return SettingsSnapshot{}, fmt.Errorf("设备名不能超过 %d 个字符", maxLocalDeviceNameLength)
+	}
+
+	downloadDir := strings.TrimSpace(settings.DownloadDir)
+	if downloadDir == "" {
+		return SettingsSnapshot{}, fmt.Errorf("下载目录不能为空")
+	}
+	if err := os.MkdirAll(downloadDir, 0o755); err != nil {
+		return SettingsSnapshot{}, fmt.Errorf("创建下载目录: %w", err)
+	}
+	if settings.MaxAutoAcceptFileMB <= 0 {
+		return SettingsSnapshot{}, fmt.Errorf("自动接收上限必须大于 0 MB")
+	}
+
+	localDevice, ok, err := s.store.LoadLocalDevice()
+	if err != nil {
+		return SettingsSnapshot{}, fmt.Errorf("load local device: %w", err)
+	}
+	if !ok {
+		return SettingsSnapshot{}, fmt.Errorf("local device not initialized")
+	}
+
+	renamed := deviceName != localDevice.DeviceName
+	if renamed {
+		if strings.TrimSpace(s.cfg.IdentityFilePath) != "" {
+			updated, err := device.EnsureLocalDevice(s.cfg.IdentityFilePath, deviceName)
+			if err != nil {
+				return SettingsSnapshot{}, fmt.Errorf("update identity file: %w", err)
+			}
+			localDevice = updated
+		}
+		localDevice.DeviceName = deviceName
+		if err := s.store.SaveLocalDevice(localDevice); err != nil {
+			return SettingsSnapshot{}, fmt.Errorf("save local device: %w", err)
+		}
+	}
+
+	if err := config.SaveSettings(s.cfg.DataDir, config.Settings{
+		DeviceName:          deviceName,
+		DownloadDir:         downloadDir,
+		MaxAutoAcceptFileMB: settings.MaxAutoAcceptFileMB,
+	}); err != nil {
+		return SettingsSnapshot{}, fmt.Errorf("save settings: %w", err)
+	}
+
+	s.settingsMu.Lock()
+	s.downloadDir = downloadDir
+	s.maxAutoAcceptMB = settings.MaxAutoAcceptFileMB
+	updater := s.deviceNameUpdater
+	s.settingsMu.Unlock()
+
+	if renamed && updater != nil {
+		updater(deviceName)
+	}
+
+	return SettingsSnapshot{
+		DeviceName:          deviceName,
+		DownloadDir:         downloadDir,
+		MaxAutoAcceptFileMB: settings.MaxAutoAcceptFileMB,
+	}, nil
+}
+
+const maxPeerRemarkLength = 32
+
+const maxConversationNameLength = 32
+
+func (s *RuntimeService) DeletePeer(ctx context.Context, deviceID string) error {
+	deviceID = strings.TrimSpace(deviceID)
+	peers, err := s.store.ListTrustedPeers()
+	if err != nil {
+		return fmt.Errorf("list trusted peers: %w", err)
+	}
+	found := false
+	for _, peer := range peers {
+		if peer.DeviceID == deviceID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("peer %s not found", deviceID)
+	}
+
+	conversationIDs, err := s.store.RemovePeerCascade(ctx, deviceID)
+	if err != nil {
+		return fmt.Errorf("remove peer %s: %w", deviceID, err)
+	}
+	if s.events != nil {
+		for _, conversationID := range conversationIDs {
+			s.events.Publish("conversation.removed", ConversationRemovedSnapshot{ConversationID: conversationID})
+		}
+		s.events.Publish("peer.removed", PeerRemovedSnapshot{DeviceID: deviceID})
+	}
+	return nil
+}
+
+func (s *RuntimeService) DeleteConversation(ctx context.Context, conversationID string) error {
+	conversationID = strings.TrimSpace(conversationID)
+	_, found, err := s.store.GetConversation(conversationID)
+	if err != nil {
+		return fmt.Errorf("get conversation: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("conversation %s not found", conversationID)
+	}
+
+	if err := s.store.RemoveConversationCascade(ctx, conversationID); err != nil {
+		return fmt.Errorf("remove conversation %s: %w", conversationID, err)
+	}
+	if s.events != nil {
+		s.events.Publish("conversation.removed", ConversationRemovedSnapshot{ConversationID: conversationID})
+	}
+	return nil
+}
+
+func (s *RuntimeService) EnsureConversationForPeer(_ context.Context, peerDeviceID string) (ConversationSnapshot, error) {
+	peerDeviceID = strings.TrimSpace(peerDeviceID)
+	_, ok, err := s.trustedPeer(peerDeviceID)
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
+	}
+	if !ok {
+		return ConversationSnapshot{}, fmt.Errorf("peer %s is not trusted", peerDeviceID)
+	}
+
+	conversation, err := s.store.EnsureConversation(peerDeviceID)
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("ensure conversation: %w", err)
+	}
+	return s.conversationSnapshot(conversation.ConversationID)
+}
+
+func (s *RuntimeService) CreateConversation(_ context.Context, peerDeviceID string, name string) (ConversationSnapshot, error) {
+	peerDeviceID = strings.TrimSpace(peerDeviceID)
+	_, ok, err := s.trustedPeer(peerDeviceID)
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
+	}
+	if !ok {
+		return ConversationSnapshot{}, fmt.Errorf("peer %s is not trusted", peerDeviceID)
+	}
+
+	trimmedName := strings.TrimSpace(name)
+	if utf8.RuneCountInString(trimmedName) > maxConversationNameLength {
+		return ConversationSnapshot{}, fmt.Errorf("会话名不能超过 %d 个字符", maxConversationNameLength)
+	}
+
+	conversation, err := s.store.CreateConversation(peerDeviceID, trimmedName)
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("create conversation: %w", err)
+	}
+
+	snapshot, err := s.conversationSnapshot(conversation.ConversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+	s.publishConversationEvent(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) SetConversationName(_ context.Context, conversationID string, name string) (ConversationSnapshot, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	trimmedName := strings.TrimSpace(name)
+	if utf8.RuneCountInString(trimmedName) > maxConversationNameLength {
+		return ConversationSnapshot{}, fmt.Errorf("会话名不能超过 %d 个字符", maxConversationNameLength)
+	}
+
+	if err := s.store.RenameConversation(conversationID, trimmedName); err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("rename conversation: %w", err)
+	}
+
+	snapshot, err := s.conversationSnapshot(conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+	s.publishConversationEvent(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) RemoveMessages(ctx context.Context, conversationID string, messageIDs []string) (ConversationSnapshot, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	_, found, err := s.store.GetConversation(conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("get conversation: %w", err)
+	}
+	if !found {
+		return ConversationSnapshot{}, fmt.Errorf("conversation %s not found", conversationID)
+	}
+
+	ids := make([]string, 0, len(messageIDs))
+	for _, messageID := range messageIDs {
+		if trimmed := strings.TrimSpace(messageID); trimmed != "" {
+			ids = append(ids, trimmed)
+		}
+	}
+	if len(ids) == 0 {
+		return ConversationSnapshot{}, fmt.Errorf("请选择要删除的消息")
+	}
+
+	if err := s.store.RemoveMessages(ctx, conversationID, ids); err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("remove messages: %w", err)
+	}
+
+	snapshot, err := s.conversationSnapshot(conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+	s.publishConversationEvent(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) SetPeerRemark(_ context.Context, deviceID string, remarkName string) (PeerSnapshot, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	trimmed := strings.TrimSpace(remarkName)
+	if utf8.RuneCountInString(trimmed) > maxPeerRemarkLength {
+		return PeerSnapshot{}, fmt.Errorf("备注名不能超过 %d 个字符", maxPeerRemarkLength)
+	}
+	if err := s.store.UpdatePeerRemark(deviceID, trimmed); err != nil {
+		return PeerSnapshot{}, fmt.Errorf("update peer remark: %w", err)
+	}
+	snapshot, err := s.peerSnapshot(deviceID)
+	if err != nil {
+		return PeerSnapshot{}, err
+	}
+	s.publishPeerSnapshot(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) SetPeerPinned(_ context.Context, deviceID string, pinned bool) (PeerSnapshot, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	if err := s.store.UpdatePeerPinned(deviceID, pinned); err != nil {
+		return PeerSnapshot{}, fmt.Errorf("update peer pinned: %w", err)
+	}
+	snapshot, err := s.peerSnapshot(deviceID)
+	if err != nil {
+		return PeerSnapshot{}, err
+	}
+	s.publishPeerSnapshot(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) MarkConversationRead(_ context.Context, conversationID string) (ConversationSnapshot, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	if _, err := s.store.MarkConversationRead(conversationID); err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("mark conversation read: %w", err)
+	}
+	snapshot, err := s.conversationSnapshot(conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+	s.publishConversationEvent(snapshot)
+	return snapshot, nil
+}
+
+func (s *RuntimeService) peerSnapshot(deviceID string) (PeerSnapshot, error) {
+	trustedPeers, err := s.store.ListTrustedPeers()
+	if err != nil {
+		return PeerSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
+	}
+	for _, peer := range mergePeerSnapshots(trustedPeers, s.discovery.List()) {
+		if peer.DeviceID == deviceID {
+			return peer, nil
+		}
+	}
+	return PeerSnapshot{}, fmt.Errorf("peer %s not found", deviceID)
+}
+
+func (s *RuntimeService) conversationSnapshot(conversationID string) (ConversationSnapshot, error) {
+	snapshot, err := s.Bootstrap()
+	if err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("build bootstrap snapshot: %w", err)
+	}
+	for _, conversation := range snapshot.Conversations {
+		if conversation.ConversationID == conversationID {
+			return conversation, nil
+		}
+	}
+	return ConversationSnapshot{}, fmt.Errorf("conversation %s not found", conversationID)
+}
+
+func (s *RuntimeService) LocalIdentity(_ context.Context) (protocol.IdentityResponse, error) {
+	localDevice, ok, err := s.store.LoadLocalDevice()
+	if err != nil {
+		return protocol.IdentityResponse{}, fmt.Errorf("load local device: %w", err)
+	}
+	if !ok {
+		return protocol.IdentityResponse{}, fmt.Errorf("local device not initialized")
+	}
+
+	return protocol.IdentityResponse{
+		ProtocolVersion: discovery.SupportedProtocolVersion,
+		DeviceID:        localDevice.DeviceID,
+		DeviceName:      localDevice.DeviceName,
+		Fingerprint:     security.BuildPinnedPeer(localDevice.DeviceID, localDevice.PublicKeyPEM).Fingerprint,
+		AgentTCPPort:    s.cfg.AgentTCPPort,
+	}, nil
+}
+
+func (s *RuntimeService) AddPeerByAddress(ctx context.Context, address string) (PeerSnapshot, error) {
+	if s.transport == nil {
+		return PeerSnapshot{}, fmt.Errorf("peer transport not configured")
+	}
+
+	localDevice, ok, err := s.store.LoadLocalDevice()
+	if err != nil {
+		return PeerSnapshot{}, fmt.Errorf("load local device: %w", err)
+	}
+	if !ok {
+		return PeerSnapshot{}, fmt.Errorf("local device not initialized")
+	}
+
+	normalized, err := normalizePeerAddress(address, s.cfg.AgentTCPPort)
+	if err != nil {
+		return PeerSnapshot{}, err
+	}
+
+	identity, err := s.transport.ProbeIdentity(ctx, normalized)
+	if err != nil {
+		return PeerSnapshot{}, fmt.Errorf("无法连接该地址: %w", err)
+	}
+	if identity.DeviceID == localDevice.DeviceID {
+		return PeerSnapshot{}, fmt.Errorf("不能添加本机设备")
+	}
+	if identity.ProtocolVersion != discovery.SupportedProtocolVersion {
+		return PeerSnapshot{}, fmt.Errorf("%w: 对方版本 %s，本机要求 %s", protocol.ErrPeerProtocolMismatch, identity.ProtocolVersion, discovery.SupportedProtocolVersion)
+	}
+
+	agentPort := identity.AgentTCPPort
+	if agentPort <= 0 {
+		_, portText, splitErr := net.SplitHostPort(normalized)
+		if splitErr == nil {
+			agentPort, _ = strconv.Atoi(portText)
+		}
+	}
+	announcement := discovery.Announcement{
+		ProtocolVersion: identity.ProtocolVersion,
+		DeviceID:        identity.DeviceID,
+		DeviceName:      identity.DeviceName,
+		AgentTCPPort:    agentPort,
+	}
+	record := s.discovery.UpsertDirect(announcement, normalized, time.Now().UTC())
+	s.publishPeerEvent(record.DeviceID)
+
+	peers := mergePeerSnapshots(nil, []discovery.PeerRecord{record})
+	if len(peers) == 0 {
+		return PeerSnapshot{}, fmt.Errorf("peer registered but snapshot missing")
+	}
+	return peers[0], nil
+}
+
+func normalizePeerAddress(address string, defaultPort int) (string, error) {
+	value := strings.TrimSpace(address)
+	value = strings.TrimPrefix(value, "https://")
+	value = strings.TrimPrefix(value, "http://")
+	value = strings.TrimSuffix(value, "/")
+	if value == "" {
+		return "", fmt.Errorf("请输入设备地址")
+	}
+
+	host, portText, err := net.SplitHostPort(value)
+	if err != nil {
+		host = value
+		portText = strconv.Itoa(defaultPort)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", fmt.Errorf("设备地址缺少主机")
+	}
+
+	port, err := strconv.Atoi(strings.TrimSpace(portText))
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("端口无效: %s", portText)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
 func (s *RuntimeService) ListMessageHistory(_ context.Context, conversationID string, beforeCursor string) (MessageHistoryPageSnapshot, error) {
 	boundary, err := decodeMessageCursor(beforeCursor)
 	if err != nil {
@@ -342,23 +843,14 @@ func (s *RuntimeService) ListMessageHistory(_ context.Context, conversationID st
 		return MessageHistoryPageSnapshot{}, fmt.Errorf("list history page: %w", err)
 	}
 
-	snapshots := make([]MessageSnapshot, 0, len(messages))
-	for _, message := range messages {
-		snapshots = append(snapshots, toMessageSnapshot(message, s.cfg.DefaultDownloadDir))
-	}
-
-	return MessageHistoryPageSnapshot{
-		ConversationID: conversationID,
-		Messages:       snapshots,
-		HasMore:        hasMore,
-		NextCursor:     encodeMessageCursor(nextBoundary),
-	}, nil
+	return s.messageHistoryPage(conversationID, messages, hasMore, nextBoundary), nil
 }
 
 func (s *RuntimeService) StartPairing(ctx context.Context, peerDeviceID string) (PairingSnapshot, error) {
 	if s.transport == nil {
 		return PairingSnapshot{}, fmt.Errorf("peer transport not configured")
 	}
+	s.pairings.PruneExpired(time.Now().UTC())
 
 	localDevice, ok, err := s.store.LoadLocalDevice()
 	if err != nil {
@@ -372,10 +864,14 @@ func (s *RuntimeService) StartPairing(ctx context.Context, peerDeviceID string) 
 	if !ok {
 		return PairingSnapshot{}, fmt.Errorf("peer %s not found", peerDeviceID)
 	}
+	if peer.ProtocolVersion != "" && !peer.Compatible {
+		return PairingSnapshot{}, fmt.Errorf("%w: 对方版本 %s，本机要求 %s", protocol.ErrPeerProtocolMismatch, peer.ProtocolVersion, discovery.SupportedProtocolVersion)
+	}
 
 	pairingID := newRandomID("pair")
 	initiatorNonce := newRandomID("nonce")
 	request := protocol.PairingStartRequest{
+		ProtocolVersion:      discovery.SupportedProtocolVersion,
 		PairingID:            pairingID,
 		InitiatorDeviceID:    localDevice.DeviceID,
 		InitiatorDeviceName:  localDevice.DeviceName,
@@ -389,17 +885,24 @@ func (s *RuntimeService) StartPairing(ctx context.Context, peerDeviceID string) 
 		s.updatePeerReachability(peer.DeviceID, false)
 		return PairingSnapshot{}, fmt.Errorf("start remote pairing: %w", err)
 	}
+	if response.Status == "superseded" {
+		return PairingSnapshot{}, session.ErrPairingSuperseded
+	}
 	s.updatePeerReachability(peer.DeviceID, true)
 
-	pairing := s.pairings.StartPairing(session.PairingDraft{
+	pairing, err := s.pairings.StartOutgoingPairing(localDevice.DeviceID, session.PairingDraft{
 		PairingID:         response.PairingID,
 		PeerDeviceID:      response.ResponderDeviceID,
 		PeerDeviceName:    response.ResponderDeviceName,
 		InitiatorNonce:    initiatorNonce,
 		ResponderNonce:    response.ResponderNonce,
 		RemoteFingerprint: response.ResponderFingerprint,
+		LocalFingerprint:  security.BuildPinnedPeer(localDevice.DeviceID, localDevice.PublicKeyPEM).Fingerprint,
 		Initiator:         true,
 	})
+	if err != nil {
+		return PairingSnapshot{}, err
+	}
 
 	s.publishPairingEvent(pairing)
 	s.publishPeerEvent(pairing.PeerDeviceID)
@@ -410,6 +913,7 @@ func (s *RuntimeService) ConfirmPairing(ctx context.Context, pairingID string) (
 	if s.transport == nil {
 		return PairingSnapshot{}, fmt.Errorf("peer transport not configured")
 	}
+	s.pairings.PruneExpired(time.Now().UTC())
 
 	localDevice, ok, err := s.store.LoadLocalDevice()
 	if err != nil {
@@ -422,6 +926,15 @@ func (s *RuntimeService) ConfirmPairing(ctx context.Context, pairingID string) (
 	pairing, ok := s.pairings.GetPairing(pairingID)
 	if !ok {
 		return PairingSnapshot{}, session.ErrPairingNotFound
+	}
+	if pairing.Status == session.PairingStatusExpired {
+		return PairingSnapshot{}, session.ErrPairingExpired
+	}
+	if pairing.Status == session.PairingStatusRejected {
+		return PairingSnapshot{}, session.ErrPairingRejected
+	}
+	if !pairing.Initiator && !pairing.LocalAccepted {
+		return PairingSnapshot{}, fmt.Errorf("需先接受配对")
 	}
 
 	updated, err := s.pairings.MarkLocalConfirmed(pairingID)
@@ -436,6 +949,7 @@ func (s *RuntimeService) ConfirmPairing(ctx context.Context, pairingID string) (
 	peer.PinnedFingerprint = updated.RemoteFingerprint
 
 	response, err := s.transport.ConfirmPairing(ctx, peer, protocol.PairingConfirmRequest{
+		ProtocolVersion:      discovery.SupportedProtocolVersion,
 		PairingID:            pairingID,
 		ConfirmerDeviceID:    localDevice.DeviceID,
 		ConfirmerFingerprint: security.BuildPinnedPeer(localDevice.DeviceID, localDevice.PublicKeyPEM).Fingerprint,
@@ -472,7 +986,50 @@ func (s *RuntimeService) ConfirmPairing(ctx context.Context, pairingID string) (
 	return toPairingSnapshot(updated), nil
 }
 
-func (s *RuntimeService) SendTextMessage(ctx context.Context, peerDeviceID string, body string) (MessageSnapshot, error) {
+func (s *RuntimeService) AcceptPairing(_ context.Context, pairingID string) (PairingSnapshot, error) {
+	s.pairings.PruneExpired(time.Now().UTC())
+
+	pairing, err := s.pairings.AcceptPairing(pairingID)
+	if err != nil {
+		return PairingSnapshot{}, err
+	}
+	s.publishPairingEvent(pairing)
+	return toPairingSnapshot(pairing), nil
+}
+
+func (s *RuntimeService) RejectPairing(ctx context.Context, pairingID string) (PairingSnapshot, error) {
+	s.pairings.PruneExpired(time.Now().UTC())
+
+	pairing, ok := s.pairings.GetPairing(pairingID)
+	if !ok {
+		return PairingSnapshot{}, session.ErrPairingNotFound
+	}
+
+	if s.transport != nil {
+		if localDevice, found, err := s.store.LoadLocalDevice(); err == nil && found {
+			if peer, peerFound := findDiscoveryPeer(s.discovery.List(), pairing.PeerDeviceID); peerFound {
+				peer.PinnedFingerprint = pairing.RemoteFingerprint
+				_, _ = s.transport.ConfirmPairing(ctx, peer, protocol.PairingConfirmRequest{
+					ProtocolVersion:      discovery.SupportedProtocolVersion,
+					PairingID:            pairingID,
+					ConfirmerDeviceID:    localDevice.DeviceID,
+					ConfirmerFingerprint: security.BuildPinnedPeer(localDevice.DeviceID, localDevice.PublicKeyPEM).Fingerprint,
+					Confirmed:            false,
+					AgentTCPPort:         s.cfg.AgentTCPPort,
+				})
+			}
+		}
+	}
+
+	updated, err := s.pairings.MarkRejected(pairingID)
+	if err != nil {
+		return PairingSnapshot{}, err
+	}
+	s.publishPairingEvent(updated)
+	return toPairingSnapshot(updated), nil
+}
+
+func (s *RuntimeService) SendTextMessage(ctx context.Context, conversationID string, body string) (MessageSnapshot, error) {
 	if s.transport == nil {
 		return MessageSnapshot{}, fmt.Errorf("peer transport not configured")
 	}
@@ -484,23 +1041,10 @@ func (s *RuntimeService) SendTextMessage(ctx context.Context, peerDeviceID strin
 	if !ok {
 		return MessageSnapshot{}, fmt.Errorf("local device not initialized")
 	}
-	trustedPeer, ok, err := s.trustedPeer(peerDeviceID)
-	if err != nil {
-		return MessageSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
-	}
-	if !ok {
-		return MessageSnapshot{}, fmt.Errorf("peer %s is not trusted", peerDeviceID)
-	}
 
-	peer, ok := findDiscoveryPeer(s.discovery.List(), peerDeviceID)
-	if !ok {
-		return MessageSnapshot{}, fmt.Errorf("peer %s not found", peerDeviceID)
-	}
-	peer.PinnedFingerprint = trustedPeer.PinnedFingerprint
-
-	conversation, err := s.store.EnsureConversation(peerDeviceID)
+	conversation, peer, err := s.resolveConversationPeer(conversationID)
 	if err != nil {
-		return MessageSnapshot{}, fmt.Errorf("ensure conversation: %w", err)
+		return MessageSnapshot{}, err
 	}
 
 	message := session.NewService().NewTextMessage(conversation.ConversationID, body)
@@ -528,12 +1072,12 @@ func (s *RuntimeService) SendTextMessage(ctx context.Context, peerDeviceID strin
 	}
 
 	s.publishMessageEvent(message)
-	return toMessageSnapshot(message, s.cfg.DefaultDownloadDir), nil
+	return toMessageSnapshot(message, conversation.PeerDeviceID, s.runtimeDownloadDir()), nil
 }
 
 func (s *RuntimeService) SendFile(
 	ctx context.Context,
-	peerDeviceID string,
+	conversationID string,
 	fileName string,
 	fileSize int64,
 	content io.Reader,
@@ -549,23 +1093,10 @@ func (s *RuntimeService) SendFile(
 	if !ok {
 		return TransferSnapshot{}, fmt.Errorf("local device not initialized")
 	}
-	trustedPeer, ok, err := s.trustedPeer(peerDeviceID)
-	if err != nil {
-		return TransferSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
-	}
-	if !ok {
-		return TransferSnapshot{}, fmt.Errorf("peer %s is not trusted", peerDeviceID)
-	}
 
-	peer, ok := findDiscoveryPeer(s.discovery.List(), peerDeviceID)
-	if !ok {
-		return TransferSnapshot{}, fmt.Errorf("peer %s not found", peerDeviceID)
-	}
-	peer.PinnedFingerprint = trustedPeer.PinnedFingerprint
-
-	conversation, err := s.store.EnsureConversation(peerDeviceID)
+	conversation, peer, err := s.resolveConversationPeer(conversationID)
 	if err != nil {
-		return TransferSnapshot{}, fmt.Errorf("ensure conversation: %w", err)
+		return TransferSnapshot{}, err
 	}
 
 	message := session.NewService().NewTextMessage(conversation.ConversationID, filepath.Base(fileName))
@@ -715,20 +1246,33 @@ func (s *RuntimeService) AcceptIncomingPairing(
 	}
 
 	responderNonce := newRandomID("nonce")
-	pairing := s.pairings.StartPairing(session.PairingDraft{
+	pairing, supersededBy, err := s.pairings.StartIncomingPairing(localDevice.DeviceID, session.PairingDraft{
 		PairingID:         request.PairingID,
 		PeerDeviceID:      request.InitiatorDeviceID,
 		PeerDeviceName:    request.InitiatorDeviceName,
 		InitiatorNonce:    request.InitiatorNonce,
 		ResponderNonce:    responderNonce,
 		RemoteFingerprint: request.InitiatorFingerprint,
+		LocalFingerprint:  security.BuildPinnedPeer(localDevice.DeviceID, localDevice.PublicKeyPEM).Fingerprint,
 		Initiator:         false,
 	})
+	if err != nil {
+		return protocol.PairingStartResponse{}, err
+	}
+	if supersededBy != "" {
+		return protocol.PairingStartResponse{
+			ProtocolVersion: discovery.SupportedProtocolVersion,
+			Status:          "superseded",
+			PairingID:       supersededBy,
+		}, nil
+	}
 
 	s.markPeerDirectActive(ctx, pairing.PeerDeviceID, request.AgentTCPPort)
 	s.publishPairingEvent(pairing)
 
 	return protocol.PairingStartResponse{
+		ProtocolVersion:      discovery.SupportedProtocolVersion,
+		Status:               "ok",
 		PairingID:            pairing.PairingID,
 		ResponderDeviceID:    localDevice.DeviceID,
 		ResponderDeviceName:  localDevice.DeviceName,
@@ -775,6 +1319,11 @@ func (s *RuntimeService) AcceptPairingConfirm(
 	request protocol.PairingConfirmRequest,
 ) (protocol.PairingConfirmResponse, error) {
 	if !request.Confirmed {
+		updated, err := s.pairings.MarkRejected(request.PairingID)
+		if err != nil {
+			return protocol.PairingConfirmResponse{}, err
+		}
+		s.publishPairingEvent(updated)
 		return protocol.PairingConfirmResponse{
 			PairingID:       request.PairingID,
 			Status:          string(session.PairingStatusRejected),
@@ -907,7 +1456,11 @@ func (s *RuntimeService) AcceptIncomingFileTransfer(
 		createdAt = parsed.UTC()
 	}
 
-	fileWriter, err := transfer.NewFileWriter(s.cfg.DefaultDownloadDir, request.FileName)
+	if err := s.ensureIncomingFileAllowed(request.FileSize); err != nil {
+		return protocol.FileTransferResponse{}, err
+	}
+
+	fileWriter, err := transfer.NewFileWriter(s.runtimeDownloadDir(), request.FileName)
 	if err != nil {
 		return protocol.FileTransferResponse{}, fmt.Errorf("create file writer: %w", err)
 	}
@@ -1087,13 +1640,16 @@ func (s *RuntimeService) StartIncomingTransferSession(
 	if request.FileSize <= 0 {
 		return protocol.TransferSessionStartResponse{}, fmt.Errorf("invalid file size: %d", request.FileSize)
 	}
+	if err := s.ensureIncomingFileAllowed(request.FileSize); err != nil {
+		return protocol.TransferSessionStartResponse{}, err
+	}
 
 	conversation, err := s.store.EnsureConversation(request.SenderDeviceID)
 	if err != nil {
 		return protocol.TransferSessionStartResponse{}, fmt.Errorf("ensure conversation: %w", err)
 	}
 
-	receiver, err := transfer.NewSessionReceiver(s.cfg.DefaultDownloadDir, request.FileName, request.FileSize)
+	receiver, err := transfer.NewSessionReceiver(s.runtimeDownloadDir(), request.FileName, request.FileSize)
 	if err != nil {
 		return protocol.TransferSessionStartResponse{}, fmt.Errorf("create session receiver: %w", err)
 	}
@@ -1430,9 +1986,12 @@ func mergePeerSnapshots(trustedPeers []domain.Peer, discoveredPeers []discovery.
 		byID[peer.DeviceID] = PeerSnapshot{
 			DeviceID:   peer.DeviceID,
 			DeviceName: resolvePeerDisplayName(peer.DeviceName, peer.RemarkName),
+			RemarkName: peer.RemarkName,
+			Pinned:     peer.Pinned,
 			Trusted:    peer.Trusted,
 			Online:     false,
 			Reachable:  false,
+			Compatible: true,
 		}
 	}
 
@@ -1447,6 +2006,8 @@ func mergePeerSnapshots(trustedPeers []domain.Peer, discoveredPeers []discovery.
 		current.Online = peer.Online
 		current.Reachable = peer.Reachable
 		current.AgentTCPPort = peer.AgentTCPPort
+		current.ProtocolVersion = peer.ProtocolVersion
+		current.Compatible = peer.Compatible
 		current.LastKnownAddr = peer.LastKnownAddr
 		byID[peer.DeviceID] = current
 	}
@@ -1492,7 +2053,7 @@ type conversationHistoryWindow struct {
 	NextCursor     string
 }
 
-func mapConversationSnapshots(conversations []domain.Conversation, peers []PeerSnapshot, historyWindows map[string]conversationHistoryWindow) []ConversationSnapshot {
+func mapConversationSnapshots(conversations []domain.Conversation, peers []PeerSnapshot, historyWindows map[string]conversationHistoryWindow, unreadCounts map[string]int) []ConversationSnapshot {
 	peerNames := make(map[string]string, len(peers))
 	for _, peer := range peers {
 		peerNames[peer.DeviceID] = peer.DeviceName
@@ -1501,10 +2062,22 @@ func mapConversationSnapshots(conversations []domain.Conversation, peers []PeerS
 	snapshots := make([]ConversationSnapshot, 0, len(conversations))
 	for _, conversation := range conversations {
 		historyWindow := historyWindows[conversation.ConversationID]
+		lastReadAt := ""
+		if !conversation.LastReadAt.IsZero() {
+			lastReadAt = conversation.LastReadAt.UTC().Format(time.RFC3339Nano)
+		}
+		updatedAt := ""
+		if !conversation.UpdatedAt.IsZero() {
+			updatedAt = conversation.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		}
 		snapshots = append(snapshots, ConversationSnapshot{
 			ConversationID: conversation.ConversationID,
 			PeerDeviceID:   conversation.PeerDeviceID,
 			PeerDeviceName: peerNames[conversation.PeerDeviceID],
+			Name:           conversation.Name,
+			UpdatedAt:      updatedAt,
+			UnreadCount:    unreadCounts[conversation.ConversationID],
+			LastReadAt:     lastReadAt,
 			HasMoreHistory: historyWindow.HasMoreHistory,
 			NextCursor:     historyWindow.NextCursor,
 		})
@@ -1521,12 +2094,21 @@ func (s *RuntimeService) mapTransferSnapshots(transfers []domain.Transfer) []Tra
 }
 
 func toPairingSnapshot(pairing session.PairingSession) PairingSnapshot {
+	expiresAt := ""
+	if !pairing.ExpiresAt.IsZero() {
+		expiresAt = pairing.ExpiresAt.Format(time.RFC3339)
+	}
 	return PairingSnapshot{
-		PairingID:      pairing.PairingID,
-		PeerDeviceID:   pairing.PeerDeviceID,
-		PeerDeviceName: pairing.PeerDeviceName,
-		ShortCode:      pairing.ShortCode,
-		Status:         string(pairing.Status),
+		PairingID:        pairing.PairingID,
+		PeerDeviceID:     pairing.PeerDeviceID,
+		PeerDeviceName:   pairing.PeerDeviceName,
+		ShortCode:        pairing.ShortCode,
+		Status:           string(pairing.Status),
+		ExpiresAt:        expiresAt,
+		Initiator:        pairing.Initiator,
+		LocalAccepted:    pairing.LocalAccepted,
+		PeerFingerprint:  pairing.RemoteFingerprint,
+		LocalFingerprint: pairing.LocalFingerprint,
 	}
 }
 
@@ -1543,19 +2125,20 @@ func (s *RuntimeService) mapMessageSnapshots(conversations []domain.Conversation
 			NextCursor:     encodeMessageCursor(nextBoundary),
 		}
 		for _, message := range messages {
-			snapshots = append(snapshots, toMessageSnapshot(message, s.cfg.DefaultDownloadDir))
+			snapshots = append(snapshots, toMessageSnapshot(message, conversation.PeerDeviceID, s.runtimeDownloadDir()))
 		}
 	}
 	return snapshots, historyWindows, nil
 }
 
-func toMessageSnapshot(message domain.Message, downloadDir string) MessageSnapshot {
+func toMessageSnapshot(message domain.Message, peerDeviceID string, downloadDir string) MessageSnapshot {
 	fp := resolveMessageFilePath(message, downloadDir)
 	return MessageSnapshot{
-		FilePath:   fp,
-		FileExists: fileExists(fp),
+		FilePath:       fp,
+		FileExists:     fileExists(fp),
 		MessageID:      message.MessageID,
 		ConversationID: message.ConversationID,
+		PeerDeviceID:   peerDeviceID,
 		Direction:      message.Direction,
 		Kind:           message.Kind,
 		Body:           message.Body,
@@ -1608,24 +2191,32 @@ func (s *RuntimeService) publishPeerEvent(deviceID string) {
 		return
 	}
 
-	snapshot, err := s.Bootstrap()
+	snapshot, err := s.peerSnapshot(deviceID)
 	if err != nil {
 		return
 	}
+	s.publishPeerSnapshot(snapshot)
+}
 
-	for _, peer := range snapshot.Peers {
-		if peer.DeviceID == deviceID {
-			s.events.Publish("peer.updated", peer)
-			return
-		}
+func (s *RuntimeService) publishPeerSnapshot(peer PeerSnapshot) {
+	if s.events == nil {
+		return
 	}
+	s.events.Publish("peer.updated", peer)
+}
+
+func (s *RuntimeService) publishConversationEvent(conversation ConversationSnapshot) {
+	if s.events == nil {
+		return
+	}
+	s.events.Publish("conversation.updated", conversation)
 }
 
 func (s *RuntimeService) publishMessageEvent(message domain.Message) {
 	if s.events == nil {
 		return
 	}
-	s.events.Publish("message.upserted", toMessageSnapshot(message, s.cfg.DefaultDownloadDir))
+	s.events.Publish("message.upserted", toMessageSnapshot(message, s.conversationPeerDeviceID(message.ConversationID), s.runtimeDownloadDir()))
 }
 
 func (s *RuntimeService) publishTransferEvent(transfer domain.Transfer) {
@@ -1994,6 +2585,40 @@ func (s *RuntimeService) trustedPeer(deviceID string) (domain.Peer, bool, error)
 	return domain.Peer{}, false, nil
 }
 
+func (s *RuntimeService) resolveConversationPeer(conversationID string) (domain.Conversation, discovery.PeerRecord, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	conversation, found, err := s.store.GetConversation(conversationID)
+	if err != nil {
+		return domain.Conversation{}, discovery.PeerRecord{}, fmt.Errorf("get conversation: %w", err)
+	}
+	if !found {
+		return domain.Conversation{}, discovery.PeerRecord{}, fmt.Errorf("conversation %s not found", conversationID)
+	}
+
+	trustedPeer, ok, err := s.trustedPeer(conversation.PeerDeviceID)
+	if err != nil {
+		return domain.Conversation{}, discovery.PeerRecord{}, fmt.Errorf("list trusted peers: %w", err)
+	}
+	if !ok {
+		return domain.Conversation{}, discovery.PeerRecord{}, fmt.Errorf("peer %s is not trusted", conversation.PeerDeviceID)
+	}
+
+	peer, ok := findDiscoveryPeer(s.discovery.List(), conversation.PeerDeviceID)
+	if !ok {
+		return domain.Conversation{}, discovery.PeerRecord{}, fmt.Errorf("peer %s not found", conversation.PeerDeviceID)
+	}
+	peer.PinnedFingerprint = trustedPeer.PinnedFingerprint
+	return conversation, peer, nil
+}
+
+func (s *RuntimeService) conversationPeerDeviceID(conversationID string) string {
+	conversation, found, err := s.store.GetConversation(strings.TrimSpace(conversationID))
+	if err != nil || !found {
+		return ""
+	}
+	return conversation.PeerDeviceID
+}
+
 func authorizeCallerFingerprint(expected string, actual string, role string) error {
 	expected = strings.TrimSpace(expected)
 	actual = strings.TrimSpace(actual)
@@ -2008,7 +2633,6 @@ func authorizeCallerFingerprint(expected string, actual string, role string) err
 	}
 	return nil
 }
-
 
 func resolveMessageFilePath(message domain.Message, downloadDir string) string {
 	if message.Kind != "file" || message.Direction != "incoming" {

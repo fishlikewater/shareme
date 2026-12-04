@@ -263,6 +263,39 @@ func (t *HTTPPeerTransport) CompleteAcceleratedTransfer(
 	return response, nil
 }
 
+func (t *HTTPPeerTransport) ProbeIdentity(ctx context.Context, addr string) (IdentityResponse, error) {
+	client := t.client
+	if t.clientFactory != nil {
+		client = t.clientFactory("")
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, peerURL(t.scheme, addr, "/peer/identity"), nil)
+	if err != nil {
+		return IdentityResponse{}, err
+	}
+
+	response, err := client.Do(request)
+	if err != nil {
+		return IdentityResponse{}, err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		message := strings.TrimSpace(string(body))
+		if message == "" {
+			message = fmt.Sprintf("unexpected status: %d", response.StatusCode)
+		}
+		return IdentityResponse{}, fmt.Errorf("probe identity: %s", message)
+	}
+
+	var identity IdentityResponse
+	if err := json.NewDecoder(response.Body).Decode(&identity); err != nil {
+		return IdentityResponse{}, err
+	}
+	return identity, nil
+}
+
 func (t *HTTPPeerTransport) postJSON(ctx context.Context, client *http.Client, url string, payload any, dest any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -462,8 +495,38 @@ func NewPeerHTTPServer(handler PairingHandler) http.Handler {
 	if value, ok := handler.(TransferSessionHandler); ok {
 		transferSessionHandler = value
 	}
+	var identityHandler IdentityHandler
+	if value, ok := handler.(IdentityHandler); ok {
+		identityHandler = value
+	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/peer/identity", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if identityHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+
+		caller, err := peerCallerFromRequest(r)
+		if err != nil {
+			writePeerError(w, err)
+			return
+		}
+		ctx := ContextWithPeerCaller(r.Context(), caller)
+
+		response, err := identityHandler.LocalIdentity(ctx)
+		if err != nil {
+			writePeerError(w, err)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	})
 	mux.HandleFunc("/peer/pairings/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -480,6 +543,10 @@ func NewPeerHTTPServer(handler PairingHandler) http.Handler {
 		var request PairingStartRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if request.ProtocolVersion != discovery.SupportedProtocolVersion {
+			writePeerError(w, ErrPeerProtocolMismatch)
 			return
 		}
 		if err := validatePairingStartCaller(request, caller); err != nil {
@@ -518,6 +585,10 @@ func NewPeerHTTPServer(handler PairingHandler) http.Handler {
 		var request PairingConfirmRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if request.ProtocolVersion != discovery.SupportedProtocolVersion {
+			writePeerError(w, ErrPeerProtocolMismatch)
 			return
 		}
 		if err := validatePairingConfirmCaller(request, caller); err != nil {
@@ -1126,6 +1197,8 @@ func writePeerError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 	case errors.Is(err, ErrPeerForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
+	case errors.Is(err, ErrPeerProtocolMismatch):
+		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}

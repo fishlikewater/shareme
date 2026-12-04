@@ -42,6 +42,14 @@ func (f *EventForwarder) SetContext(ctx context.Context) {
 	f.ctx = ctx
 }
 
+// SetEmitter attaches the host-specific emitter after boot, because the bean
+// graph starts before the UI runtime object exists.
+func (f *EventForwarder) SetEmitter(emitter EventEmitter) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.emitter = emitter
+}
+
 func (f *EventForwarder) Publish(kind string, payload any) {
 	event := f.bus.Publish(kind, payload)
 

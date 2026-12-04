@@ -11,67 +11,65 @@ import (
 
 	"shareme/backend/internal/api"
 	appruntime "shareme/backend/internal/app"
+	"shareme/backend/internal/compose"
 	"shareme/backend/internal/config"
 	"shareme/backend/internal/frontendassets"
 	"shareme/backend/internal/localui"
-	runtimehost "shareme/backend/internal/runtime"
 )
 
 const shutdownTimeout = 5 * time.Second
 
-type runtimeHost interface {
-	Start(ctx context.Context) error
+type runtimeProcess interface {
 	Close(ctx context.Context) error
 	Errors() <-chan error
 	RuntimeService() *appruntime.RuntimeService
+	Bus() *api.EventBus
+	Config() config.AppConfig
 }
 
-type configLoader func() (config.AppConfig, error)
+type bootFunc func(context.Context) (runtimeProcess, error)
 
-type hostFactory func(cfg config.AppConfig, logger *log.Logger, events *api.EventBus) runtimeHost
 type localUIHost interface {
 	Start(ctx context.Context) error
 	Close(ctx context.Context) error
 	URL() string
 }
 
-type localUIFactory func(cfg config.AppConfig, logger *log.Logger, runtime runtimeHost, events *api.EventBus) localUIHost
+type localUIFactory func(process runtimeProcess, logger *log.Logger) localUIHost
 
 func main() {
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, logger, config.LoadDefault, newRuntimeHost, newLocalUIHost); err != nil {
+	if err := run(ctx, logger, bootProcess, newLocalUIHost); err != nil {
 		logger.Fatal(err)
 	}
+}
+
+func bootProcess(ctx context.Context) (runtimeProcess, error) {
+	return compose.Boot(ctx)
 }
 
 func run(
 	ctx context.Context,
 	logger *log.Logger,
-	loadConfig configLoader,
-	makeRuntimeHost hostFactory,
-	makeLocalUIHost localUIFactory,
+	boot bootFunc,
+	makeLocalUI localUIFactory,
 ) error {
-	cfg, err := loadConfig()
+	process, err := boot(ctx)
 	if err != nil {
-		return fmt.Errorf("load default config: %w", err)
+		return fmt.Errorf("boot runtime process: %w", err)
 	}
+	defer shutdownProcess(process, logger)
 
-	events := api.NewEventBus()
-	host := makeRuntimeHost(cfg, logger, events)
-	if err := host.Start(ctx); err != nil {
-		return fmt.Errorf("start runtime host: %w", err)
-	}
-	defer shutdownHost(host, logger)
-
-	localUI := makeLocalUIHost(cfg, logger, host, events)
+	localUI := makeLocalUI(process, logger)
 	if err := localUI.Start(ctx); err != nil {
 		return fmt.Errorf("start localhost web ui: %w", err)
 	}
 	defer shutdownLocalUI(localUI, logger)
 
+	cfg := process.Config()
 	logger.Printf(
 		"shareme-agent running: device=%s dataDir=%s tcp=%d discovery=%d accelerated=%d web=%s",
 		cfg.DeviceName,
@@ -85,7 +83,7 @@ func run(
 	select {
 	case <-ctx.Done():
 		return nil
-	case err := <-host.Errors():
+	case err := <-process.Errors():
 		if err == nil {
 			return nil
 		}
@@ -93,16 +91,16 @@ func run(
 	}
 }
 
-func shutdownHost(host runtimeHost, logger *log.Logger) {
-	if host == nil {
+func shutdownProcess(process runtimeProcess, logger *log.Logger) {
+	if process == nil {
 		return
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
-	if err := host.Close(shutdownCtx); err != nil && logger != nil {
-		logger.Printf("shutdown runtime host: %v", err)
+	if err := process.Close(shutdownCtx); err != nil && logger != nil {
+		logger.Printf("shutdown runtime process: %v", err)
 	}
 }
 
@@ -119,35 +117,20 @@ func shutdownLocalUI(host localUIHost, logger *log.Logger) {
 	}
 }
 
-func newRuntimeHost(cfg config.AppConfig, logger *log.Logger, events *api.EventBus) runtimeHost {
-	return runtimehost.NewHost(runtimehost.Options{
-		Config: cfg,
-		Logger: logger,
-		Events: appruntime.EventPublisherFunc(func(kind string, payload any) {
-			if events != nil {
-				events.Publish(kind, payload)
-			}
-		}),
-	})
-}
-
-func newLocalUIHost(cfg config.AppConfig, logger *log.Logger, runtime runtimeHost, events *api.EventBus) localUIHost {
+func newLocalUIHost(process runtimeProcess, logger *log.Logger) localUIHost {
 	assets, err := frontendassets.Select(embeddedFrontendAssets)
 	if err != nil {
 		return failedLocalUIHost{err: err}
 	}
 
 	return localui.NewHost(localui.HostOptions{
-		Config: cfg,
+		Config: process.Config(),
 		Logger: logger,
 		Assets: assets,
 		ResolveRuntime: func() localui.RuntimeCommands {
-			if runtime == nil {
-				return nil
-			}
-			return runtime.RuntimeService()
+			return process.RuntimeService()
 		},
-		Bus: events,
+		Bus: process.Bus(),
 	})
 }
 

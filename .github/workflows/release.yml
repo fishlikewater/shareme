@@ -20,6 +20,9 @@ jobs:
           - os: windows-latest
             platform: windows/amd64
             artifact_name: shareme-windows-amd64
+          - os: windows-latest
+            platform: windows/arm64
+            artifact_name: shareme-windows-arm64
           - os: macos-latest
             platform: darwin/universal
             artifact_name: shareme-darwin-universal
@@ -61,14 +64,12 @@ jobs:
       - name: Build and package on macOS
         if: runner.os == 'macOS'
         shell: bash
-        run: ./scripts/build.sh --platform "${{ matrix.platform }}"
+        run: bash ./scripts/build.sh --platform "${{ matrix.platform }}"
 
       - name: Build and package on Linux
         if: runner.os == 'Linux'
         shell: bash
-        env:
-          WAILS_BUILD_TAGS: webkit2_41
-        run: ./scripts/build.sh --platform "${{ matrix.platform }}"
+        run: bash ./scripts/build.sh --platform "${{ matrix.platform }}"
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v7

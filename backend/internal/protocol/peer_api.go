@@ -24,7 +24,20 @@ func CallerFromContext(ctx context.Context) (PeerCaller, bool) {
 var (
 	ErrPeerAuthenticationRequired = errors.New("peer client certificate required")
 	ErrPeerForbidden              = errors.New("peer request forbidden")
+	ErrPeerProtocolMismatch       = errors.New("peer protocol version mismatch")
 )
+
+type IdentityResponse struct {
+	ProtocolVersion string `json:"protocolVersion"`
+	DeviceID        string `json:"deviceId"`
+	DeviceName      string `json:"deviceName"`
+	Fingerprint     string `json:"fingerprint"`
+	AgentTCPPort    int    `json:"agentTcpPort"`
+}
+
+type IdentityHandler interface {
+	LocalIdentity(ctx context.Context) (IdentityResponse, error)
+}
 
 type PeerRequestAuthorizer interface {
 	AuthorizePairingStart(ctx context.Context, request PairingStartRequest, caller PeerCaller) error
@@ -38,6 +51,7 @@ type PeerRequestAuthorizer interface {
 }
 
 type PairingStartRequest struct {
+	ProtocolVersion      string `json:"protocolVersion"`
 	PairingID            string `json:"pairingId"`
 	InitiatorDeviceID    string `json:"initiatorDeviceId"`
 	InitiatorDeviceName  string `json:"initiatorDeviceName"`
@@ -47,6 +61,8 @@ type PairingStartRequest struct {
 }
 
 type PairingStartResponse struct {
+	ProtocolVersion      string `json:"protocolVersion"`
+	Status               string `json:"status"`
 	PairingID            string `json:"pairingId"`
 	ResponderDeviceID    string `json:"responderDeviceId"`
 	ResponderDeviceName  string `json:"responderDeviceName"`
@@ -55,6 +71,7 @@ type PairingStartResponse struct {
 }
 
 type PairingConfirmRequest struct {
+	ProtocolVersion      string `json:"protocolVersion"`
 	PairingID            string `json:"pairingId"`
 	ConfirmerDeviceID    string `json:"confirmerDeviceId"`
 	ConfirmerFingerprint string `json:"confirmerFingerprint"`

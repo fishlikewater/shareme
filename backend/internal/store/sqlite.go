@@ -2,7 +2,11 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +38,7 @@ func Open(dsn string) (*DB, error) {
 	schema := []string{
 		`create table if not exists local_device (device_id text primary key, device_name text not null, public_key_pem text not null, private_key_pem text not null, created_at text not null);`,
 		`create table if not exists trusted_peers (device_id text primary key, device_name text not null, pinned_fingerprint text not null, remark_name text not null default '', trusted integer not null, updated_at text not null);`,
-		`create table if not exists conversations (conversation_id text primary key, peer_device_id text not null, updated_at text not null);`,
+		`create table if not exists conversations (conversation_id text primary key, peer_device_id text not null, name text not null default '', updated_at text not null);`,
 		`create table if not exists messages (message_id text primary key, conversation_id text not null, direction text not null default 'outgoing', kind text not null, body text not null, status text not null, created_at text not null);`,
 		`create index if not exists idx_messages_conversation_created_message on messages (conversation_id, created_at desc, message_id desc);`,
 		`create table if not exists transfers (transfer_id text primary key, message_id text not null, file_name text not null, file_size integer not null, state text not null, direction text not null default 'outgoing', bytes_transferred integer not null default 0, created_at text not null);`,
@@ -65,6 +69,27 @@ func Open(dsn string) (*DB, error) {
 			direction,
 			'outgoing'
 		)`); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	if _, err := raw.Exec(`alter table conversations add column last_read_at text not null default ''`); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		_ = raw.Close()
+		return nil, err
+	}
+	if _, err := raw.Exec(`alter table conversations add column name text not null default ''`); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		_ = raw.Close()
+		return nil, err
+	}
+	if _, err := raw.Exec(`alter table trusted_peers add column pinned integer not null default 0`); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		_ = raw.Close()
+		return nil, err
+	}
+	if _, err := raw.Exec(`update conversations
+		set last_read_at = coalesce(
+			(select max(messages.created_at) from messages where messages.conversation_id = conversations.conversation_id),
+			''
+		)
+		where last_read_at = ''`); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
@@ -157,18 +182,20 @@ func (db *DB) LoadLocalDevice() (domain.LocalDevice, bool, error) {
 
 func (db *DB) UpsertTrustedPeer(peer domain.Peer) error {
 	_, err := db.raw.Exec(
-		`insert into trusted_peers (device_id, device_name, pinned_fingerprint, remark_name, trusted, updated_at)
-		values (?, ?, ?, ?, ?, ?)
+		`insert into trusted_peers (device_id, device_name, pinned_fingerprint, remark_name, pinned, trusted, updated_at)
+		values (?, ?, ?, ?, ?, ?, ?)
 		on conflict(device_id) do update set
 			device_name = excluded.device_name,
 			pinned_fingerprint = excluded.pinned_fingerprint,
 			remark_name = excluded.remark_name,
+			pinned = excluded.pinned,
 			trusted = excluded.trusted,
 			updated_at = excluded.updated_at`,
 		peer.DeviceID,
 		peer.DeviceName,
 		peer.PinnedFingerprint,
 		peer.RemarkName,
+		boolToInt(peer.Pinned),
 		boolToInt(peer.Trusted),
 		formatTime(peer.UpdatedAt),
 	)
@@ -177,7 +204,7 @@ func (db *DB) UpsertTrustedPeer(peer domain.Peer) error {
 
 func (db *DB) ListTrustedPeers() ([]domain.Peer, error) {
 	rows, err := db.raw.Query(
-		`select device_id, device_name, pinned_fingerprint, remark_name, trusted, updated_at
+		`select device_id, device_name, pinned_fingerprint, remark_name, pinned, trusted, updated_at
 		from trusted_peers
 		order by device_name asc, device_id asc`,
 	)
@@ -189,6 +216,7 @@ func (db *DB) ListTrustedPeers() ([]domain.Peer, error) {
 	peers := make([]domain.Peer, 0)
 	for rows.Next() {
 		var peer domain.Peer
+		var pinned int
 		var trusted int
 		var updatedAt string
 		if err := rows.Scan(
@@ -196,17 +224,55 @@ func (db *DB) ListTrustedPeers() ([]domain.Peer, error) {
 			&peer.DeviceName,
 			&peer.PinnedFingerprint,
 			&peer.RemarkName,
+			&pinned,
 			&trusted,
 			&updatedAt,
 		); err != nil {
 			return nil, err
 		}
+		peer.Pinned = pinned == 1
 		peer.Trusted = trusted == 1
 		peer.UpdatedAt = parseTime(updatedAt)
 		peers = append(peers, peer)
 	}
 
 	return peers, rows.Err()
+}
+
+func (db *DB) UpdatePeerRemark(deviceID string, remarkName string) error {
+	return db.updateTrustedPeerColumn(deviceID, "remark_name", remarkName)
+}
+
+func (db *DB) UpdatePeerPinned(deviceID string, pinned bool) error {
+	return db.updateTrustedPeerColumn(deviceID, "pinned", boolToInt(pinned))
+}
+
+func (db *DB) updateTrustedPeerColumn(deviceID string, column string, value any) error {
+	result, err := db.raw.Exec(
+		`update trusted_peers set `+column+` = ?, updated_at = ? where device_id = ?`,
+		value,
+		formatTime(time.Now().UTC()),
+		deviceID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("peer %s not found", deviceID)
+	}
+	return nil
+}
+
+func newConversationID() string {
+	buffer := make([]byte, 8)
+	if _, err := rand.Read(buffer); err != nil {
+		return fmt.Sprintf("conv-%d", time.Now().UTC().UnixNano())
+	}
+	return "conv-" + hex.EncodeToString(buffer)
 }
 
 func boolToInt(value bool) int {
@@ -229,31 +295,154 @@ func parseTime(value string) time.Time {
 }
 
 func (db *DB) EnsureConversation(peerDeviceID string) (domain.Conversation, error) {
-	conversationID := "conv-" + peerDeviceID
-	conversation := domain.Conversation{
-		ConversationID: conversationID,
-		PeerDeviceID:   peerDeviceID,
-		UpdatedAt:      time.Now().UTC(),
-	}
-
-	_, err := db.raw.Exec(
-		`insert into conversations (conversation_id, peer_device_id, updated_at)
-		values (?, ?, ?)
-		on conflict(conversation_id) do update set updated_at = excluded.updated_at`,
-		conversation.ConversationID,
-		conversation.PeerDeviceID,
-		formatTime(conversation.UpdatedAt),
-	)
+	conversation, found, err := db.latestConversationForPeer(peerDeviceID)
 	if err != nil {
 		return domain.Conversation{}, err
 	}
+	if found {
+		return conversation, nil
+	}
+	return db.insertConversation("conv-"+peerDeviceID, peerDeviceID, "")
+}
 
+func (db *DB) latestConversationForPeer(peerDeviceID string) (domain.Conversation, bool, error) {
+	var conversation domain.Conversation
+	var updatedAt string
+	var lastReadAt string
+	err := db.raw.QueryRow(
+		`select conversation_id, peer_device_id, name, updated_at, last_read_at
+		from conversations
+		where peer_device_id = ?
+		order by updated_at desc, conversation_id desc
+		limit 1`,
+		peerDeviceID,
+	).Scan(
+		&conversation.ConversationID,
+		&conversation.PeerDeviceID,
+		&conversation.Name,
+		&updatedAt,
+		&lastReadAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Conversation{}, false, nil
+	}
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	conversation.UpdatedAt = parseTime(updatedAt)
+	conversation.LastReadAt = parseTime(lastReadAt)
+	return conversation, true, nil
+}
+
+func (db *DB) insertConversation(conversationID string, peerDeviceID string, name string) (domain.Conversation, error) {
+	conversation := domain.Conversation{
+		ConversationID: conversationID,
+		PeerDeviceID:   peerDeviceID,
+		Name:           name,
+		UpdatedAt:      time.Now().UTC(),
+	}
+	if _, err := db.raw.Exec(
+		`insert into conversations (conversation_id, peer_device_id, name, updated_at)
+		values (?, ?, ?, ?)`,
+		conversation.ConversationID,
+		conversation.PeerDeviceID,
+		conversation.Name,
+		formatTime(conversation.UpdatedAt),
+	); err != nil {
+		return domain.Conversation{}, err
+	}
 	return conversation, nil
+}
+
+func (db *DB) GetConversation(conversationID string) (domain.Conversation, bool, error) {
+	var conversation domain.Conversation
+	var updatedAt string
+	var lastReadAt string
+	err := db.raw.QueryRow(
+		`select conversation_id, peer_device_id, name, updated_at, last_read_at
+		from conversations
+		where conversation_id = ?`,
+		conversationID,
+	).Scan(
+		&conversation.ConversationID,
+		&conversation.PeerDeviceID,
+		&conversation.Name,
+		&updatedAt,
+		&lastReadAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Conversation{}, false, nil
+	}
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	conversation.UpdatedAt = parseTime(updatedAt)
+	conversation.LastReadAt = parseTime(lastReadAt)
+	return conversation, true, nil
+}
+
+func (db *DB) CreateConversation(peerDeviceID string, name string) (domain.Conversation, error) {
+	return db.insertConversation(newConversationID(), peerDeviceID, name)
+}
+
+func (db *DB) RenameConversation(conversationID string, name string) error {
+	result, err := db.raw.Exec(
+		`update conversations set name = ?, updated_at = ? where conversation_id = ?`,
+		name,
+		formatTime(time.Now().UTC()),
+		conversationID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("conversation %s not found", conversationID)
+	}
+	return nil
+}
+
+func (db *DB) RemoveMessages(_ context.Context, conversationID string, messageIDs []string) error {
+	if len(messageIDs) == 0 {
+		return nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(messageIDs)), ",")
+	args := make([]any, 0, len(messageIDs)+1)
+	args = append(args, conversationID)
+	for _, messageID := range messageIDs {
+		args = append(args, messageID)
+	}
+
+	tx, err := db.raw.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`delete from transfers where message_id in (
+			select message_id from messages where conversation_id = ? and message_id in (`+placeholders+`)
+		)`,
+		args...,
+	); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.Exec(
+		`delete from messages where conversation_id = ? and message_id in (`+placeholders+`)`,
+		args...,
+	); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) ListConversations() ([]domain.Conversation, error) {
 	rows, err := db.raw.Query(
-		`select conversation_id, peer_device_id, updated_at
+		`select conversation_id, peer_device_id, name, updated_at, last_read_at
 		from conversations
 		order by updated_at asc, conversation_id asc`,
 	)
@@ -266,18 +455,76 @@ func (db *DB) ListConversations() ([]domain.Conversation, error) {
 	for rows.Next() {
 		var conversation domain.Conversation
 		var updatedAt string
+		var lastReadAt string
 		if err := rows.Scan(
 			&conversation.ConversationID,
 			&conversation.PeerDeviceID,
+			&conversation.Name,
 			&updatedAt,
+			&lastReadAt,
 		); err != nil {
 			return nil, err
 		}
 		conversation.UpdatedAt = parseTime(updatedAt)
+		conversation.LastReadAt = parseTime(lastReadAt)
 		conversations = append(conversations, conversation)
 	}
 
 	return conversations, rows.Err()
+}
+
+func (db *DB) CountUnreadByConversation() (map[string]int, error) {
+	rows, err := db.raw.Query(
+		`select conversations.conversation_id, count(messages.message_id)
+		from conversations
+		left join messages
+			on messages.conversation_id = conversations.conversation_id
+			and messages.direction = 'incoming'
+			and messages.created_at > conversations.last_read_at
+		group by conversations.conversation_id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	counts := make(map[string]int)
+	for rows.Next() {
+		var conversationID string
+		var count int
+		if err := rows.Scan(&conversationID, &count); err != nil {
+			return nil, err
+		}
+		counts[conversationID] = count
+	}
+	return counts, rows.Err()
+}
+
+func (db *DB) MarkConversationRead(conversationID string) (time.Time, error) {
+	var latest string
+	if err := db.raw.QueryRow(
+		`select coalesce(max(created_at), '') from messages where conversation_id = ?`,
+		conversationID,
+	).Scan(&latest); err != nil {
+		return time.Time{}, err
+	}
+
+	result, err := db.raw.Exec(
+		`update conversations set last_read_at = ? where conversation_id = ?`,
+		latest,
+		conversationID,
+	)
+	if err != nil {
+		return time.Time{}, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if affected == 0 {
+		return time.Time{}, fmt.Errorf("conversation %s not found", conversationID)
+	}
+	return parseTime(latest), nil
 }
 
 func (db *DB) SaveMessage(message domain.Message) error {
@@ -389,6 +636,14 @@ func (db *DB) ListMessages(conversationID string) ([]domain.Message, error) {
 }
 
 func (db *DB) ListMessagesPage(conversationID string, before domain.MessageBoundary, limit int) ([]domain.Message, bool, domain.MessageBoundary, error) {
+	return db.listMessagesPage(conversationID, before, limit, false)
+}
+
+func (db *DB) ListMessagesEndingAt(conversationID string, ending domain.MessageBoundary, limit int) ([]domain.Message, bool, domain.MessageBoundary, error) {
+	return db.listMessagesPage(conversationID, ending, limit, true)
+}
+
+func (db *DB) listMessagesPage(conversationID string, before domain.MessageBoundary, limit int, inclusive bool) ([]domain.Message, bool, domain.MessageBoundary, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -400,8 +655,13 @@ func (db *DB) ListMessagesPage(conversationID string, before domain.MessageBound
 
 	if !before.CreatedAt.IsZero() && strings.TrimSpace(before.MessageID) != "" {
 		boundary := formatTime(before.CreatedAt)
-		query += `
+		if inclusive {
+			query += `
+		and (created_at < ? or (created_at = ? and message_id <= ?))`
+		} else {
+			query += `
 		and (created_at < ? or (created_at = ? and message_id < ?))`
+		}
 		args = append(args, boundary, boundary, before.MessageID)
 	}
 
@@ -457,6 +717,120 @@ func (db *DB) ListMessagesPage(conversationID string, before domain.MessageBound
 	}
 
 	return messages, hasMore, nextBoundary, nil
+}
+
+func (db *DB) SearchMessages(conversationID string, query string, limit int) ([]domain.Message, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	pattern := "%" + escapeLikePattern(query) + "%"
+	rows, err := db.raw.Query(
+		`select message_id, conversation_id, direction, kind, body, status, created_at
+		from messages
+		where conversation_id = ? and body like ? escape '\'
+		order by created_at desc, message_id desc
+		limit ?`,
+		conversationID,
+		pattern,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	messages := make([]domain.Message, 0)
+	for rows.Next() {
+		var message domain.Message
+		var createdAt string
+		if err := rows.Scan(
+			&message.MessageID,
+			&message.ConversationID,
+			&message.Direction,
+			&message.Kind,
+			&message.Body,
+			&message.Status,
+			&createdAt,
+		); err != nil {
+			return nil, err
+		}
+		message.CreatedAt = parseTime(createdAt)
+		messages = append(messages, message)
+	}
+	return messages, rows.Err()
+}
+
+func escapeLikePattern(value string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
+}
+
+func (db *DB) RemovePeerCascade(_ context.Context, deviceID string) ([]string, error) {
+	tx, err := db.raw.Begin()
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(`select conversation_id from conversations where peer_device_id = ?`, deviceID)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	conversationIDs := make([]string, 0)
+	for rows.Next() {
+		var conversationID string
+		if err := rows.Scan(&conversationID); err != nil {
+			_ = rows.Close()
+			_ = tx.Rollback()
+			return nil, err
+		}
+		conversationIDs = append(conversationIDs, conversationID)
+	}
+	if err := rows.Close(); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+
+	for _, conversationID := range conversationIDs {
+		if err := removeConversationData(tx, conversationID); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(`delete from trusted_peers where device_id = ?`, deviceID); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return conversationIDs, nil
+}
+
+func (db *DB) RemoveConversationCascade(_ context.Context, conversationID string) error {
+	tx, err := db.raw.Begin()
+	if err != nil {
+		return err
+	}
+	if err := removeConversationData(tx, conversationID); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func removeConversationData(tx *sql.Tx, conversationID string) error {
+	if _, err := tx.Exec(
+		`delete from transfers where message_id in (select message_id from messages where conversation_id = ?)`,
+		conversationID,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`delete from messages where conversation_id = ?`, conversationID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`delete from conversations where conversation_id = ?`, conversationID)
+	return err
 }
 
 func (db *DB) RemoveMessage(_ context.Context, messageID string) error {

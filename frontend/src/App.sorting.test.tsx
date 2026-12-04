@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import App from "./App";
@@ -59,12 +59,31 @@ const api: LocalApi = {
   bootstrap: vi.fn().mockResolvedValue(snapshot),
   startPairing: vi.fn(),
   confirmPairing: vi.fn(),
+    acceptPairing: vi.fn(),
+    rejectPairing: vi.fn(),
+    addPeerByAddress: vi.fn(),
+  createConversation: vi.fn(),
+  setConversationName: vi.fn(),
   sendText: vi.fn(),
   sendFile: vi.fn(),
   pickLocalFile: vi.fn(),
   sendAcceleratedFile: vi.fn(),
   listMessageHistory: vi.fn(),
+  listMessageHistoryEndingAt: vi.fn(),
+  searchMessages: vi.fn(),
+  deletePeer: vi.fn(),
+  deleteConversation: vi.fn(),
+  setPeerRemark: vi.fn(),
+  setPeerPinned: vi.fn(),
+  markConversationRead: vi.fn(),
   removeMessage: vi.fn().mockResolvedValue(undefined),
+  removeMessages: vi.fn(),
+  getSettings: vi.fn().mockResolvedValue({
+    deviceName: "local-device",
+    downloadDir: "D:\\shareme\\downloads",
+    maxAutoAcceptFileMB: 100,
+  }),
+  updateSettings: vi.fn(),
   subscribeEvents: vi.fn(() => ({
     close: vi.fn(),
     reconnect: vi.fn(),
@@ -78,8 +97,10 @@ describe("App sorting", () => {
     const peerButton = await screen.findByRole("button", { name: /Alpha Peer/ });
     expect(peerButton).toHaveTextContent("newer message");
 
+    await waitFor(() => {
+      expect(document.querySelectorAll(".ms-message-list .ms-message-card")).toHaveLength(2);
+    });
     const messageCards = document.querySelectorAll(".ms-message-list .ms-message-card");
-    expect(messageCards).toHaveLength(2);
     expect(messageCards[0]).toHaveTextContent("older message");
     expect(messageCards[1]).toHaveTextContent("newer message");
   });

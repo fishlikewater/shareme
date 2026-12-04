@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,7 +274,7 @@ func TestSendAcceleratedFileFallsBackWithSameTransferID(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-fallback",
 		DeviceName:      "peer-fallback",
 		AgentTCPPort:    19090,
@@ -328,7 +329,7 @@ func TestSendAcceleratedFileFallsBackWithSameTransferID(t *testing.T) {
 		},
 	})
 
-	snapshot, err := svc.SendAcceleratedFile(context.Background(), "peer-fallback", "lf-1")
+	snapshot, err := svc.SendAcceleratedFile(context.Background(), conversationIDForPeer(t, db, "peer-fallback"), "lf-1")
 	if err != nil {
 		t.Fatalf("SendAcceleratedFile() error = %v", err)
 	}
@@ -374,7 +375,7 @@ func TestSendAcceleratedFileUsesStandardPathWhenLeaseIsNotEligible(t *testing.T)
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-standard",
 		DeviceName:      "peer-standard",
 		AgentTCPPort:    19090,
@@ -425,7 +426,7 @@ func TestSendAcceleratedFileUsesStandardPathWhenLeaseIsNotEligible(t *testing.T)
 		},
 	})
 
-	snapshot, err := svc.SendAcceleratedFile(context.Background(), "peer-standard", "lf-small")
+	snapshot, err := svc.SendAcceleratedFile(context.Background(), conversationIDForPeer(t, db, "peer-standard"), "lf-small")
 	if err != nil {
 		t.Fatalf("SendAcceleratedFile() error = %v", err)
 	}
@@ -637,7 +638,7 @@ func TestSendAcceleratedFileDoesNotFallbackOnCompleteFailure(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-complete-fail",
 		DeviceName:      "peer-complete-fail",
 		AgentTCPPort:    19090,
@@ -704,7 +705,7 @@ func TestSendAcceleratedFileDoesNotFallbackOnCompleteFailure(t *testing.T) {
 		},
 	})
 
-	if _, err := svc.SendAcceleratedFile(context.Background(), "peer-complete-fail", "lf-1"); err == nil {
+	if _, err := svc.SendAcceleratedFile(context.Background(), conversationIDForPeer(t, db, "peer-complete-fail"), "lf-1"); err == nil {
 		t.Fatal("expected complete failure to propagate")
 	}
 	if transport.fileRequest.TransferID != "" {
@@ -747,7 +748,7 @@ func TestSendAcceleratedFileSuccessfulPathKeepsUnifiedIDs(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-success",
 		DeviceName:      "peer-success",
 		AgentTCPPort:    19090,
@@ -812,7 +813,7 @@ func TestSendAcceleratedFileSuccessfulPathKeepsUnifiedIDs(t *testing.T) {
 		},
 	})
 
-	snapshot, err := svc.SendAcceleratedFile(context.Background(), "peer-success", "lf-success")
+	snapshot, err := svc.SendAcceleratedFile(context.Background(), conversationIDForPeer(t, db, "peer-success"), "lf-success")
 	if err != nil {
 		t.Fatalf("SendAcceleratedFile() error = %v", err)
 	}
@@ -925,7 +926,7 @@ func TestSendAcceleratedFileLoopbackIntegrationCompletesWithoutFallback(t *testi
 
 	senderRegistry := discovery.NewRegistry()
 	senderRegistry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        receiverDeviceID,
 		DeviceName:      "receiver",
 		AgentTCPPort:    receiverCfg.AgentTCPPort,
@@ -979,7 +980,7 @@ func TestSendAcceleratedFileLoopbackIntegrationCompletesWithoutFallback(t *testi
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	snapshot, err := senderService.SendAcceleratedFile(ctx, receiverDeviceID, "lf-loopback")
+	snapshot, err := senderService.SendAcceleratedFile(ctx, conversationIDForPeer(t, senderDB, receiverDeviceID), "lf-loopback")
 	if err != nil {
 		t.Fatalf("SendAcceleratedFile() error = %v", err)
 	}
@@ -1127,4 +1128,53 @@ func (t *loopbackAcceleratedPeerTransport) CompleteAcceleratedTransfer(
 ) (protocol.AcceleratedCompleteResponse, error) {
 	t.completeCalls++
 	return t.receiver.CompleteAcceleratedTransfer(ctx, request)
+}
+
+func TestPrepareAcceleratedOverLimitRejected(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("open app test store: %v", err)
+	}
+	defer db.Close()
+
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.DefaultDownloadDir = t.TempDir()
+	cfg.AcceleratedEnabled = true
+	cfg.AcceleratedDataPort = 19092
+	cfg.MaxAutoAcceptFileMB = 1
+
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-accel-limit",
+		DeviceName:        "peer-accel-limit",
+		PinnedFingerprint: "fingerprint-accel-limit",
+		Trusted:           true,
+		UpdatedAt:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("upsert trusted peer: %v", err)
+	}
+
+	registrar := &capturingAcceleratedRegistrar{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:              cfg,
+		Store:               db,
+		Discovery:           discovery.NewRegistry(),
+		Pairings:            session.NewService(),
+		AcceleratedSessions: registrar,
+	})
+
+	if _, err := svc.PrepareAcceleratedTransfer(context.Background(), protocol.AcceleratedPrepareRequest{
+		TransferID:     "transfer-accel-limit",
+		MessageID:      "msg-accel-limit",
+		SenderDeviceID: "peer-accel-limit",
+		FileName:       "huge.bin",
+		FileSize:       int64(2 << 20),
+	}); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("expected over-limit accelerated transfer rejected, got %v", err)
+	}
+
+	conversations, err := db.ListConversations()
+	if err != nil || len(conversations) != 0 {
+		t.Fatalf("expected no messages stored for rejected accelerated file, got %#v err=%v", conversations, err)
+	}
 }

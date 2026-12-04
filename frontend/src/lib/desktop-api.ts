@@ -2,10 +2,14 @@ import type { LocalApi } from "./api";
 import type {
   AgentEvent,
   BootstrapSnapshot,
+  ConversationSnapshot,
   LocalFileSnapshot,
   MessageHistoryPage,
+  MessageSearchPage,
   MessageSnapshot,
   PairingSnapshot,
+  PeerSnapshot,
+  SettingsSnapshot,
   TransferSnapshot,
 } from "./types";
 
@@ -15,13 +19,28 @@ export type DesktopCommands = {
   Bootstrap: () => Promise<BootstrapSnapshot>;
   StartPairing: (peerDeviceId: string) => Promise<PairingSnapshot>;
   ConfirmPairing: (pairingId: string) => Promise<PairingSnapshot>;
-  SendText: (peerDeviceId: string, body: string) => Promise<MessageSnapshot>;
-  SendFile: (peerDeviceId: string) => Promise<TransferSnapshot>;
-  SendFilePath?: (peerDeviceId: string, path: string) => Promise<TransferSnapshot>;
+  AcceptPairing: (pairingId: string) => Promise<PairingSnapshot>;
+  RejectPairing: (pairingId: string) => Promise<PairingSnapshot>;
+  AddPeerByAddress: (address: string) => Promise<PeerSnapshot>;
+  CreateConversation: (peerDeviceId: string, name: string) => Promise<ConversationSnapshot>;
+  SetConversationName: (conversationId: string, name: string) => Promise<ConversationSnapshot>;
+  SendText: (conversationId: string, body: string) => Promise<MessageSnapshot>;
+  SendFile: (conversationId: string) => Promise<TransferSnapshot>;
+  SendFilePath?: (conversationId: string, path: string) => Promise<TransferSnapshot>;
   PickLocalFile: () => Promise<LocalFileSnapshot>;
-  SendAcceleratedFile: (peerDeviceId: string, localFileId: string) => Promise<TransferSnapshot>;
+  SendAcceleratedFile: (conversationId: string, localFileId: string) => Promise<TransferSnapshot>;
   RemoveMessage: (messageId: string) => Promise<void>;
+  RemoveMessages: (conversationId: string, messageIds: string[]) => Promise<ConversationSnapshot>;
   ListMessageHistory: (conversationId: string, beforeCursor?: string) => Promise<MessageHistoryPage>;
+  ListMessageHistoryEndingAt: (conversationId: string, endingAtCursor: string) => Promise<MessageHistoryPage>;
+  SearchMessages: (conversationId: string, query: string) => Promise<MessageSearchPage>;
+  DeletePeer: (deviceId: string) => Promise<void>;
+  DeleteConversation: (conversationId: string) => Promise<void>;
+  SetPeerRemark: (deviceId: string, remarkName: string) => Promise<PeerSnapshot>;
+  SetPeerPinned: (deviceId: string, pinned: boolean) => Promise<PeerSnapshot>;
+  MarkConversationRead: (conversationId: string) => Promise<ConversationSnapshot>;
+  GetSettings: () => Promise<SettingsSnapshot>;
+  UpdateSettings: (settings: SettingsSnapshot) => Promise<SettingsSnapshot>;
   ReplayEvents?: (afterSeq: number) => Promise<AgentEvent[]>;
   UiReady?: () => Promise<void>;
 };
@@ -56,15 +75,33 @@ export function createDesktopApiClient(dependencies: DesktopApiDependencies = {}
     bootstrap: () => commands.Bootstrap(),
     startPairing: (peerDeviceId) => commands.StartPairing(peerDeviceId),
     confirmPairing: (pairingId) => commands.ConfirmPairing(pairingId),
-    sendText: (peerDeviceId, body) => commands.SendText(peerDeviceId, body),
-    sendFile: (peerDeviceId) => commands.SendFile(peerDeviceId),
+    acceptPairing: (pairingId) => commands.AcceptPairing(pairingId),
+    rejectPairing: (pairingId) => commands.RejectPairing(pairingId),
+    addPeerByAddress: (address) => commands.AddPeerByAddress(address),
+    createConversation: (peerDeviceId, name) => commands.CreateConversation(peerDeviceId, name),
+    setConversationName: (conversationId, name) => commands.SetConversationName(conversationId, name),
+    sendText: (conversationId, body) => commands.SendText(conversationId, body),
+    sendFile: (conversationId) => commands.SendFile(conversationId),
     sendFilePath: commands.SendFilePath
-      ? (peerDeviceId, path) => commands.SendFilePath!(peerDeviceId, path)
+      ? (conversationId, path) => commands.SendFilePath!(conversationId, path)
       : undefined,
     pickLocalFile: () => commands.PickLocalFile(),
-    sendAcceleratedFile: (peerDeviceId, localFileId) => commands.SendAcceleratedFile(peerDeviceId, localFileId),
+    sendAcceleratedFile: (conversationId, localFileId) =>
+      commands.SendAcceleratedFile(conversationId, localFileId),
     removeMessage: (messageId) => commands.RemoveMessage(messageId),
+    removeMessages: (conversationId, messageIds) => commands.RemoveMessages(conversationId, messageIds),
     listMessageHistory: (conversationId, beforeCursor) => commands.ListMessageHistory(conversationId, beforeCursor),
+    listMessageHistoryEndingAt: (conversationId, endingAtCursor) =>
+      commands.ListMessageHistoryEndingAt(conversationId, endingAtCursor),
+    searchMessages: (conversationId, query) => commands.SearchMessages(conversationId, query),
+    deletePeer: (deviceId) => commands.DeletePeer(deviceId),
+    deleteConversation: (conversationId) => commands.DeleteConversation(conversationId),
+    setPeerRemark: (deviceId, remarkName) => commands.SetPeerRemark(deviceId, remarkName),
+    setPeerPinned: (deviceId, pinned) => commands.SetPeerPinned(deviceId, pinned),
+    markConversationRead: (conversationId) => commands.MarkConversationRead(conversationId),
+    getSettings: () => commands.GetSettings(),
+    updateSettings: (settings) => commands.UpdateSettings(settings),
+    notifyUiReady: commands.UiReady ? () => commands.UiReady!() : undefined,
     subscribeEvents({ lastEventSeq = 0, onEvent }) {
       let cursor = lastEventSeq;
       let closed = false;
@@ -122,13 +159,6 @@ export function createDesktopApiClient(dependencies: DesktopApiDependencies = {}
   };
 }
 
-export async function notifyDesktopUiReady(): Promise<void> {
-  const command = tryResolveDesktopUiReady();
-  if (typeof command === "function") {
-    await command();
-  }
-}
-
 export function hasDesktopApiBindings(): boolean {
   return tryResolveDesktopCommands() !== undefined && tryResolveDesktopEventsOn() !== undefined;
 }
@@ -167,10 +197,6 @@ function resolveDesktopEventsOff(): EventsOff {
 function tryResolveDesktopCommands(): DesktopCommands | undefined {
   const desktopWindow = readDesktopWindow();
   return desktopWindow?.go?.main?.DesktopApp;
-}
-
-function tryResolveDesktopUiReady(): (() => Promise<void>) | undefined {
-  return tryResolveDesktopCommands()?.UiReady;
 }
 
 function tryResolveDesktopEventsOn(): EventsOn | undefined {

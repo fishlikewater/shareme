@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -9,13 +10,79 @@ import (
 	"shareme/backend/internal/domain"
 )
 
-const messageHistoryPageSize = 10
+const (
+	messageHistoryPageSize = 20
+	messageSearchLimit     = 20
+)
 
 type MessageHistoryPageSnapshot struct {
 	ConversationID string            `json:"conversationId"`
 	Messages       []MessageSnapshot `json:"messages"`
 	HasMore        bool              `json:"hasMore"`
 	NextCursor     string            `json:"nextCursor,omitempty"`
+}
+
+type MessageSearchHitSnapshot struct {
+	Message MessageSnapshot `json:"message"`
+	Cursor  string          `json:"cursor"`
+}
+
+type MessageSearchPageSnapshot struct {
+	Hits []MessageSearchHitSnapshot `json:"hits"`
+}
+
+func (s *RuntimeService) ListMessageHistoryEndingAt(_ context.Context, conversationID string, endingAtCursor string) (MessageHistoryPageSnapshot, error) {
+	boundary, err := decodeMessageCursor(endingAtCursor)
+	if err != nil {
+		return MessageHistoryPageSnapshot{}, fmt.Errorf("decode history cursor: %w", err)
+	}
+
+	messages, hasMore, nextBoundary, err := s.store.ListMessagesEndingAt(conversationID, boundary, messageHistoryPageSize)
+	if err != nil {
+		return MessageHistoryPageSnapshot{}, fmt.Errorf("list history page ending at cursor: %w", err)
+	}
+
+	return s.messageHistoryPage(conversationID, messages, hasMore, nextBoundary), nil
+}
+
+func (s *RuntimeService) SearchMessages(_ context.Context, conversationID string, query string) (MessageSearchPageSnapshot, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return MessageSearchPageSnapshot{}, fmt.Errorf("请输入搜索关键词")
+	}
+
+	messages, err := s.store.SearchMessages(conversationID, trimmed, messageSearchLimit)
+	if err != nil {
+		return MessageSearchPageSnapshot{}, fmt.Errorf("search messages: %w", err)
+	}
+
+	hits := make([]MessageSearchHitSnapshot, 0, len(messages))
+	peerDeviceID := s.conversationPeerDeviceID(conversationID)
+	for _, message := range messages {
+		hits = append(hits, MessageSearchHitSnapshot{
+			Message: toMessageSnapshot(message, peerDeviceID, s.runtimeDownloadDir()),
+			Cursor: encodeMessageCursor(domain.MessageBoundary{
+				CreatedAt: message.CreatedAt,
+				MessageID: message.MessageID,
+			}),
+		})
+	}
+	return MessageSearchPageSnapshot{Hits: hits}, nil
+}
+
+func (s *RuntimeService) messageHistoryPage(conversationID string, messages []domain.Message, hasMore bool, nextBoundary domain.MessageBoundary) MessageHistoryPageSnapshot {
+	snapshots := make([]MessageSnapshot, 0, len(messages))
+	peerDeviceID := s.conversationPeerDeviceID(conversationID)
+	for _, message := range messages {
+		snapshots = append(snapshots, toMessageSnapshot(message, peerDeviceID, s.runtimeDownloadDir()))
+	}
+
+	return MessageHistoryPageSnapshot{
+		ConversationID: conversationID,
+		Messages:       snapshots,
+		HasMore:        hasMore,
+		NextCursor:     encodeMessageCursor(nextBoundary),
+	}
 }
 
 func encodeMessageCursor(boundary domain.MessageBoundary) string {

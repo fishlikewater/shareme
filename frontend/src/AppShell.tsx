@@ -1,23 +1,45 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { AddDevicePanel, PairingWorkspace } from "./components/AddDevicePanel";
 import { ChatPane } from "./components/ChatPane";
-import { PairCodeDialog } from "./components/PairCodeDialog";
-import { WorkbenchStatusPanel } from "./components/WorkbenchStatusPanel";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { DevicesPanel, DeviceWorkspace } from "./components/DevicesPanel";
+import { RenameConversationDialog } from "./components/RenameConversationDialog";
+import { RenamePeerDialog } from "./components/RenamePeerDialog";
+import { SettingsPanel, SettingsSidebar } from "./components/SettingsPanel";
+import {
+  SessionsPanel,
+  resolveDisplayName,
+  resolveSessionLabel,
+} from "./components/SessionsPanel";
+import { WorkbenchFrame } from "./components/WorkbenchFrame";
+import { WorkbenchNavRail, type WorkbenchView } from "./components/WorkbenchNavRail";
+import { useBootstrapFeed } from "./hooks/useBootstrapFeed";
+import { useConversationHistory } from "./hooks/useConversationHistory";
 import { createDefaultLocalApi, type LocalApi } from "./lib/api";
-import { notifyDesktopUiReady } from "./lib/desktop-api";
+import { useSidebarCollapsed } from "./lib/sidebar-preference";
+import { useTheme } from "./lib/theme";
+import {
+  buildConversationSummaries,
+  buildPeerSummaries,
+  removeConversationFromSnapshot,
+  removeMessageFromSnapshot,
+  removeMessagesFromSnapshot,
+  removePeerFromSnapshot,
+  type ConversationListItem,
+  type PeerListItem,
+} from "./lib/snapshot-store";
 import type {
-  AgentEvent,
   BootstrapSnapshot,
-  ConversationMessage,
   ConversationSnapshot,
   LocalFileSnapshot,
+  MessageSearchHit,
   MessageSnapshot,
   PairingSnapshot,
   PeerSnapshot,
-  PeerSummary,
+  SettingsSnapshot,
   TransferSnapshot,
 } from "./lib/types";
-import { DiscoveryPage } from "./pages/DiscoveryPage";
 
 type AppProps = {
   api?: LocalApi;
@@ -26,19 +48,17 @@ type AppProps = {
 type BusyState = {
   startingPairing: boolean;
   confirmingPairing: boolean;
+  acceptingPairing: boolean;
+  rejectingPairing: boolean;
   sendingText: boolean;
   sendingFile: boolean;
   pickingLocalFile: boolean;
   sendingAcceleratedFile: boolean;
 };
 
-type ConversationHistoryState = {
-  olderMessages: MessageSnapshot[];
-  hasMore: boolean;
-  nextCursor?: string;
-  loading: boolean;
-  error?: string;
-};
+type DeleteTarget =
+  | { kind: "peer"; peer: PeerListItem }
+  | { kind: "conversation"; conversation: ConversationListItem };
 
 type WailsDropRuntime = {
   OnFileDrop?: (callback: (x: number, y: number, paths: string[]) => void, useDropTarget: boolean) => void;
@@ -48,147 +68,232 @@ type WailsDropRuntime = {
 const initialBusyState: BusyState = {
   startingPairing: false,
   confirmingPairing: false,
+  acceptingPairing: false,
+  rejectingPairing: false,
   sendingText: false,
   sendingFile: false,
   pickingLocalFile: false,
   sendingAcceleratedFile: false,
 };
 
-const SNAPSHOT_REFRESH_INTERVAL_MS = 3000;
+const mainLabels: Record<WorkbenchView, string> = {
+  devices: "设备工作区",
+  sessions: "会话工作区",
+  add: "添加设备工作区",
+  settings: "设置工作区",
+};
 
 export default function AppShell({ api }: AppProps) {
   const [defaultApi] = useState<LocalApi | undefined>(() => (api ? undefined : createDefaultLocalApi()));
   const resolvedApi = api ?? defaultApi!;
+  const [theme, setTheme] = useTheme();
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   const mainColumnRef = useRef<HTMLElement | null>(null);
-  const uiReadyReportedRef = useRef(false);
-  const [snapshot, setSnapshot] = useState<BootstrapSnapshot | null>(null);
-  const [selectedPeerId, setSelectedPeerId] = useState<string>();
-  const [errorMessage, setErrorMessage] = useState<string>();
+  const { snapshot, errorMessage, updateSnapshot } = useBootstrapFeed(resolvedApi);
+  const [activeView, setActiveView] = useState<WorkbenchView>("sessions");
+  const [selectedConversationId, setSelectedConversationId] = useState<string>();
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>();
+  const [selectedPairingPeerId, setSelectedPairingPeerId] = useState<string>();
+  const [generalSettings, setGeneralSettings] = useState<SettingsSnapshot>();
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [renamePeerTarget, setRenamePeerTarget] = useState<PeerListItem>();
+  const [renameConversationTarget, setRenameConversationTarget] = useState<ConversationListItem>();
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
+  const [managementBusy, setManagementBusy] = useState(false);
   const [commandError, setCommandError] = useState<string>();
   const [busyState, setBusyState] = useState<BusyState>(initialBusyState);
   const [pickedLocalFile, setPickedLocalFile] = useState<LocalFileSnapshot | null>(null);
-  const [deviceDockCollapsed, setDeviceDockCollapsed] = useState(false);
-  const [historyStateByConversation, setHistoryStateByConversation] = useState<
-    Record<string, ConversationHistoryState | undefined>
-  >({});
+
+  const peers = useMemo(() => (snapshot ? buildPeerSummaries(snapshot) : []), [snapshot]);
+  const sessions = useMemo(
+    () => (snapshot ? buildConversationSummaries(snapshot) : []),
+    [snapshot],
+  );
+  const unreadTotal = useMemo(
+    () => peers.reduce((total, peer) => total + peer.unreadCount, 0),
+    [peers],
+  );
+  const devices = useMemo(() => peers.filter((peer) => peer.trusted), [peers]);
+  const selectedSession = useMemo(
+    () => sessions.find((session) => session.conversationId === selectedConversationId),
+    [sessions, selectedConversationId],
+  );
+  const selectedDevice = useMemo(
+    () => devices.find((device) => device.deviceId === selectedDeviceId),
+    [devices, selectedDeviceId],
+  );
+  const deviceSessions = useMemo(
+    () =>
+      selectedDevice
+        ? sessions.filter((session) => session.peerDeviceId === selectedDevice.deviceId)
+        : [],
+    [selectedDevice, sessions],
+  );
+  const pairingPeer = useMemo(
+    () => peers.find((peer) => peer.deviceId === selectedPairingPeerId),
+    [peers, selectedPairingPeerId],
+  );
 
   useEffect(() => {
-    if (!snapshot || errorMessage || uiReadyReportedRef.current) {
+    setSelectedConversationId((current) =>
+      current && sessions.some((session) => session.conversationId === current)
+        ? current
+        : sessions[0]?.conversationId,
+    );
+  }, [sessions]);
+
+  useEffect(() => {
+    setSelectedDeviceId((current) =>
+      current && devices.some((device) => device.deviceId === current)
+        ? current
+        : devices[0]?.deviceId,
+    );
+  }, [devices]);
+
+  useEffect(() => {
+    if (activeView !== "add") {
       return;
     }
-    uiReadyReportedRef.current = true;
-    void notifyDesktopUiReady().catch(() => {
-      uiReadyReportedRef.current = false;
-    });
-  }, [errorMessage, snapshot]);
+    const waiting = peers.filter((peer) => !peer.trusted);
+    setSelectedPairingPeerId((current) =>
+      current && waiting.some((peer) => peer.deviceId === current)
+        ? current
+        : waiting[0]?.deviceId,
+    );
+  }, [activeView, peers]);
 
   useEffect(() => {
-    let subscription: ReturnType<LocalApi["subscribeEvents"]> | undefined;
-    let disposed = false;
-    let loading = false;
-
-    const applySnapshot = (nextSnapshot: BootstrapSnapshot) => {
-      setErrorMessage(undefined);
-      setSnapshot((current) => reconcileBootstrapSnapshot(current, nextSnapshot));
-    };
-
-    const load = async (subscribeAfterLoad: boolean) => {
-      if (loading) {
-        return;
-      }
-      loading = true;
-      try {
-        const nextSnapshot = await resolvedApi.bootstrap();
-        if (disposed) {
-          return;
+    let cancelled = false;
+    setSettingsLoading(true);
+    resolvedApi
+      .getSettings()
+      .then((settings) => {
+        if (!cancelled) {
+          setGeneralSettings(settings);
         }
-
-        applySnapshot(nextSnapshot);
-
-        if (!subscription) {
-          subscription = resolvedApi.subscribeEvents({
-            lastEventSeq: nextSnapshot.eventSeq ?? 0,
-            onEvent: (event) => {
-              startTransition(() => {
-                setSnapshot((current) => applyEvent(current, event));
-              });
-            },
-          });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCommandError("读取本机设置失败");
         }
-      } catch (error) {
-        if (disposed || !subscribeAfterLoad) {
-          return;
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSettingsLoading(false);
         }
-        setErrorMessage(error instanceof Error ? error.message : "unknown error");
-      } finally {
-        loading = false;
-      }
-    };
-
-    void load(true);
-    const refreshTimer = window.setInterval(() => {
-      void load(false);
-    }, SNAPSHOT_REFRESH_INTERVAL_MS);
-
+      });
     return () => {
-      disposed = true;
-      window.clearInterval(refreshTimer);
-      subscription?.close();
+      cancelled = true;
     };
   }, [resolvedApi]);
 
+  const history = useConversationHistory({
+    api: resolvedApi,
+    conversation: selectedSession,
+    snapshot,
+  });
+  const [unreadBoundary, setUnreadBoundary] = useState<{ conversationId: string; at: string }>();
+  const boundaryConversationIdRef = useRef<string>();
+  const markReadInFlightRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    if (!snapshot) {
+    const conversation = selectedSession;
+    if (!conversation) {
+      boundaryConversationIdRef.current = undefined;
+      setUnreadBoundary(undefined);
       return;
     }
-    setSelectedPeerId((current) =>
-      current && snapshot.peers.some((peer) => peer.deviceId === current) ? current : pickDefaultPeerId(snapshot),
-    );
-  }, [snapshot]);
-
-  const peers = useMemo(() => (snapshot ? buildPeerSummaries(snapshot) : []), [snapshot]);
-  const selectedPeer = useMemo(
-    () => peers.find((peer) => peer.deviceId === selectedPeerId),
-    [peers, selectedPeerId],
-  );
-  const selectedConversation = useMemo(
-    () =>
-      snapshot && selectedPeer
-        ? snapshot.conversations.find((conversation) => conversation.peerDeviceId === selectedPeer.deviceId)
+    if (boundaryConversationIdRef.current === conversation.conversationId) {
+      return;
+    }
+    boundaryConversationIdRef.current = conversation.conversationId;
+    setUnreadBoundary(
+      conversation.lastReadAt
+        ? { conversationId: conversation.conversationId, at: conversation.lastReadAt }
         : undefined,
-    [selectedPeer, snapshot],
-  );
-  const selectedHistoryState = useMemo(
-    () => (selectedConversation ? historyStateByConversation[selectedConversation.conversationId] : undefined),
-    [historyStateByConversation, selectedConversation],
-  );
-  const selectedMessages = useMemo(
-    () =>
-      snapshot && selectedPeer
-        ? buildConversationMessages(snapshot, selectedPeer.deviceId, selectedHistoryState?.olderMessages ?? [])
-        : [],
-    [selectedHistoryState?.olderMessages, selectedPeer, snapshot],
-  );
-  const selectedHistoryHasMore = selectedHistoryState?.hasMore ?? Boolean(selectedConversation?.hasMoreHistory);
-  const selectedHistoryLoading = selectedHistoryState?.loading ?? false;
-  const selectedHistoryError = selectedHistoryState?.error;
-  const activeTransfers = useMemo(
-    () => (snapshot ? snapshot.transfers.filter((transfer) => transfer.active) : []),
-    [snapshot],
-  );
+    );
+  }, [selectedSession]);
 
-  async function handleStartPairing() {
-    if (!selectedPeer) {
+  useEffect(() => {
+    const conversation = selectedSession;
+    if (!conversation || (conversation.unreadCount ?? 0) <= 0) {
       return;
     }
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+      return;
+    }
+    if (markReadInFlightRef.current.has(conversation.conversationId)) {
+      return;
+    }
+    markReadInFlightRef.current.add(conversation.conversationId);
+    resolvedApi
+      .markConversationRead(conversation.conversationId)
+      .then((updated) => {
+        updateSnapshot((current) => upsertConversation(current, updated));
+        setUnreadBoundary((current) =>
+          current && current.conversationId === conversation.conversationId
+            ? undefined
+            : current,
+        );
+      })
+      .catch(() => undefined)
+      .finally(() => markReadInFlightRef.current.delete(conversation.conversationId));
+  }, [resolvedApi, selectedSession, updateSnapshot]);
 
+  const handleSearchMessages = useCallback(
+    async (query: string) => {
+      if (!selectedConversationId) {
+        return { hits: [] };
+      }
+      return resolvedApi.searchMessages(selectedConversationId, query);
+    },
+    [resolvedApi, selectedConversationId],
+  );
+
+  const handleSelectSearchHit = useCallback(
+    (hit: MessageSearchHit) => {
+      void history.jumpToMessage(hit);
+    },
+    [history],
+  );
+
+  function scrollMainColumnIntoView() {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 940px)").matches
+    ) {
+      window.requestAnimationFrame(() => {
+        mainColumnRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  }
+
+  function handleSelectConversation(conversation: ConversationListItem) {
+    setSelectedConversationId(conversation.conversationId);
+    setSelectedDeviceId(conversation.peerDeviceId);
+    setPickedLocalFile(null);
+    setActiveView("sessions");
+    scrollMainColumnIntoView();
+  }
+
+  function handleSelectDevice(device: PeerListItem) {
+    setSelectedDeviceId(device.deviceId);
+    setActiveView("devices");
+    scrollMainColumnIntoView();
+  }
+
+  function handleSelectPairingPeer(peer: PeerListItem) {
+    setSelectedPairingPeerId(peer.deviceId);
+    setActiveView("add");
+  }
+
+  async function handleStartPairing(peer: PeerListItem) {
     setCommandError(undefined);
     setBusyState((current) => ({ ...current, startingPairing: true }));
     try {
-      const pairing = await resolvedApi.startPairing(selectedPeer.deviceId);
-      startTransition(() => {
-        setSnapshot((current) => (current ? upsertPairing(current, pairing) : current));
-      });
+      const pairing = await resolvedApi.startPairing(peer.deviceId);
+      updateSnapshot((current) => upsertPairing(current, pairing));
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "start pairing failed");
     } finally {
@@ -201,9 +306,7 @@ export default function AppShell({ api }: AppProps) {
     setBusyState((current) => ({ ...current, confirmingPairing: true }));
     try {
       const pairing = await resolvedApi.confirmPairing(pairingId);
-      startTransition(() => {
-        setSnapshot((current) => (current ? upsertPairing(current, pairing) : current));
-      });
+      updateSnapshot((current) => upsertPairing(current, pairing));
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "confirm pairing failed");
     } finally {
@@ -211,20 +314,49 @@ export default function AppShell({ api }: AppProps) {
     }
   }
 
+  async function handleAddPeerByAddress(address: string) {
+    setCommandError(undefined);
+    const peer = await resolvedApi.addPeerByAddress(address);
+    updateSnapshot((current) => upsertPeer(current, peer));
+    setSelectedPairingPeerId(peer.deviceId);
+  }
+
+  async function handleAcceptPairing(pairingId: string) {
+    setCommandError(undefined);
+    setBusyState((current) => ({ ...current, acceptingPairing: true }));
+    try {
+      const pairing = await resolvedApi.acceptPairing(pairingId);
+      updateSnapshot((current) => upsertPairing(current, pairing));
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "accept pairing failed");
+    } finally {
+      setBusyState((current) => ({ ...current, acceptingPairing: false }));
+    }
+  }
+
+  async function handleRejectPairing(pairingId: string) {
+    setCommandError(undefined);
+    setBusyState((current) => ({ ...current, rejectingPairing: true }));
+    try {
+      const pairing = await resolvedApi.rejectPairing(pairingId);
+      updateSnapshot((current) => upsertPairing(current, pairing));
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "reject pairing failed");
+    } finally {
+      setBusyState((current) => ({ ...current, rejectingPairing: false }));
+    }
+  }
+
   async function handleSendText(body: string) {
-    if (!selectedPeer) {
+    if (!selectedSession) {
       return;
     }
 
     setCommandError(undefined);
     setBusyState((current) => ({ ...current, sendingText: true }));
     try {
-      const message = await resolvedApi.sendText(selectedPeer.deviceId, body);
-      startTransition(() => {
-        setSnapshot((current) =>
-          current ? upsertMessageForPeer(current, selectedPeer.deviceId, message) : current,
-        );
-      });
+      const message = await resolvedApi.sendText(selectedSession.conversationId, body);
+      updateSnapshot((current) => upsertMessage(current, message));
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "send text failed");
     } finally {
@@ -233,19 +365,17 @@ export default function AppShell({ api }: AppProps) {
   }
 
   async function handleSendFile(file?: File) {
-    if (!selectedPeer) {
+    if (!selectedSession) {
       return;
     }
 
     setCommandError(undefined);
     setBusyState((current) => ({ ...current, sendingFile: true }));
     try {
-      const transfer = await resolvedApi.sendFile(selectedPeer.deviceId, file);
-      startTransition(() => {
-        setSnapshot((current) =>
-          current ? upsertOutgoingFile(current, selectedPeer.deviceId, transfer) : current,
-        );
-      });
+      const transfer = await resolvedApi.sendFile(selectedSession.conversationId, file);
+      updateSnapshot((current) =>
+        upsertOutgoingFile(current, selectedSession.conversationId, transfer),
+      );
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "send file failed");
     } finally {
@@ -255,7 +385,7 @@ export default function AppShell({ api }: AppProps) {
 
   async function handleSendFilePath(path: string) {
     if (
-      !selectedPeer ||
+      !selectedSession ||
       !resolvedApi.sendFilePath ||
       busyState.sendingFile ||
       busyState.pickingLocalFile ||
@@ -267,12 +397,10 @@ export default function AppShell({ api }: AppProps) {
     setCommandError(undefined);
     setBusyState((current) => ({ ...current, sendingFile: true }));
     try {
-      const transfer = await resolvedApi.sendFilePath(selectedPeer.deviceId, path);
-      startTransition(() => {
-        setSnapshot((current) =>
-          current ? upsertOutgoingFile(current, selectedPeer.deviceId, transfer) : current,
-        );
-      });
+      const transfer = await resolvedApi.sendFilePath(selectedSession.conversationId, path);
+      updateSnapshot((current) =>
+        upsertOutgoingFile(current, selectedSession.conversationId, transfer),
+      );
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "send dropped file failed");
     } finally {
@@ -302,11 +430,11 @@ export default function AppShell({ api }: AppProps) {
     busyState.sendingAcceleratedFile,
     busyState.sendingFile,
     resolvedApi,
-    selectedPeer,
+    selectedSession,
   ]);
 
   async function handlePickLocalFile() {
-    if (!selectedPeer) {
+    if (!selectedSession) {
       return;
     }
 
@@ -323,19 +451,20 @@ export default function AppShell({ api }: AppProps) {
   }
 
   async function handleSendAcceleratedFile() {
-    if (!selectedPeer || !pickedLocalFile) {
+    if (!selectedSession || !pickedLocalFile) {
       return;
     }
 
     setCommandError(undefined);
     setBusyState((current) => ({ ...current, sendingAcceleratedFile: true }));
     try {
-      const transfer = await resolvedApi.sendAcceleratedFile(selectedPeer.deviceId, pickedLocalFile.localFileId);
-      startTransition(() => {
-        setSnapshot((current) =>
-          current ? upsertOutgoingPickedFile(current, selectedPeer.deviceId, pickedLocalFile, transfer) : current,
-        );
-      });
+      const transfer = await resolvedApi.sendAcceleratedFile(
+        selectedSession.conversationId,
+        pickedLocalFile.localFileId,
+      );
+      updateSnapshot((current) =>
+        upsertOutgoingPickedFile(current, selectedSession.conversationId, pickedLocalFile, transfer),
+      );
       setPickedLocalFile(null);
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "accelerated send failed");
@@ -344,59 +473,104 @@ export default function AppShell({ api }: AppProps) {
     }
   }
 
-  async function handleLoadOlderMessages() {
-    if (!selectedConversation) {
-      return;
-    }
-
-    const conversationId = selectedConversation.conversationId;
-    const historyState = historyStateByConversation[conversationId];
-    const beforeCursor = historyState?.nextCursor ?? selectedConversation.nextCursor;
-    const hasMore = historyState?.hasMore ?? Boolean(selectedConversation.hasMoreHistory);
-    if (!beforeCursor || !hasMore || historyState?.loading) {
-      return;
-    }
-
-    setHistoryStateByConversation((current) => ({
-      ...current,
-      [conversationId]: {
-        olderMessages: current[conversationId]?.olderMessages ?? [],
-        hasMore,
-        nextCursor: beforeCursor,
-        loading: true,
-        error: undefined,
-      },
-    }));
-
+  async function handleCreateConversation(peerDeviceId: string, name: string) {
+    setCommandError(undefined);
     try {
-      const page = await resolvedApi.listMessageHistory(conversationId, beforeCursor);
-      startTransition(() => {
-        setHistoryStateByConversation((current) => {
-          const previous = current[conversationId];
-          const olderMessages = mergeHistoryMessages(previous?.olderMessages ?? [], page.messages);
-          return {
-            ...current,
-            [conversationId]: {
-              olderMessages,
-              hasMore: page.hasMore,
-              nextCursor: page.nextCursor,
-              loading: false,
-              error: undefined,
-            },
-          };
-        });
-      });
+      const conversation = await resolvedApi.createConversation(peerDeviceId, name);
+      updateSnapshot((current) => upsertConversation(current, conversation));
+      setSelectedConversationId(conversation.conversationId);
+      setSelectedDeviceId(peerDeviceId);
+      setActiveView("sessions");
     } catch (error) {
-      setHistoryStateByConversation((current) => ({
-        ...current,
-        [conversationId]: {
-          olderMessages: current[conversationId]?.olderMessages ?? [],
-          hasMore,
-          nextCursor: beforeCursor,
-          loading: false,
-          error: error instanceof Error ? error.message : "load message history failed",
-        },
-      }));
+      setCommandError(error instanceof Error ? error.message : "新建会话失败");
+      throw error;
+    }
+  }
+
+  async function handleSaveSettings(settings: SettingsSnapshot) {
+    setCommandError(undefined);
+    const updated = await resolvedApi.updateSettings(settings);
+    setGeneralSettings(updated);
+    updateSnapshot((current) =>
+      current ? { ...current, localDeviceName: updated.deviceName } : current,
+    );
+  }
+
+  async function handleTogglePinPeer(peer: PeerListItem) {
+    setCommandError(undefined);
+    try {
+      const updated = await resolvedApi.setPeerPinned(peer.deviceId, peer.pinned !== true);
+      updateSnapshot((current) => upsertPeer(current, updated));
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "更新置顶状态失败");
+    }
+  }
+
+  async function handleRenamePeerConfirm(remarkName: string) {
+    const target = renamePeerTarget;
+    if (!target) {
+      return;
+    }
+
+    setCommandError(undefined);
+    setManagementBusy(true);
+    try {
+      const updated = await resolvedApi.setPeerRemark(target.deviceId, remarkName);
+      updateSnapshot((current) => upsertPeer(current, updated));
+      setRenamePeerTarget(undefined);
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "重命名设备失败");
+    } finally {
+      setManagementBusy(false);
+    }
+  }
+
+  async function handleRenameConversationConfirm(name: string) {
+    const target = renameConversationTarget;
+    if (!target) {
+      return;
+    }
+
+    setCommandError(undefined);
+    setManagementBusy(true);
+    try {
+      const updated = await resolvedApi.setConversationName(target.conversationId, name);
+      updateSnapshot((current) => upsertConversation(current, updated));
+      setRenameConversationTarget(undefined);
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "重命名会话失败");
+    } finally {
+      setManagementBusy(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    const target = deleteTarget;
+    if (!target) {
+      return;
+    }
+
+    setCommandError(undefined);
+    setManagementBusy(true);
+    try {
+      if (target.kind === "peer") {
+        await resolvedApi.deletePeer(target.peer.deviceId);
+        updateSnapshot((current) => removePeerFromSnapshot(current, target.peer.deviceId));
+      } else {
+        await resolvedApi.deleteConversation(target.conversation.conversationId);
+        updateSnapshot((current) =>
+          removeConversationFromSnapshot(current, target.conversation.conversationId),
+        );
+        if (selectedConversationId === target.conversation.conversationId) {
+          setSelectedConversationId(undefined);
+        }
+      }
+      setDeleteTarget(undefined);
+    } catch (error) {
+      const fallback = target.kind === "peer" ? "解除配对失败" : "删除会话失败";
+      setCommandError(error instanceof Error ? error.message : fallback);
+    } finally {
+      setManagementBusy(false);
     }
   }
 
@@ -404,12 +578,30 @@ export default function AppShell({ api }: AppProps) {
     setCommandError(undefined);
     try {
       await resolvedApi.removeMessage(messageId);
-      startTransition(() => {
-        setSnapshot((current) => (current ? removeMessageFromSnapshot(current, messageId) : current));
-        setHistoryStateByConversation((current) => removeMessageFromHistoryStateMap(current, messageId));
-      });
+      updateSnapshot((current) => removeMessageFromSnapshot(current, messageId));
+      history.removeMessage(messageId);
     } catch (error) {
       setCommandError(error instanceof Error ? error.message : "delete message failed");
+    }
+  }
+
+  async function handleDeleteMessages(messageIds: string[]) {
+    if (!selectedSession || messageIds.length === 0) {
+      return;
+    }
+
+    setCommandError(undefined);
+    try {
+      const updated = await resolvedApi.removeMessages(
+        selectedSession.conversationId,
+        messageIds,
+      );
+      updateSnapshot((current) =>
+        upsertConversation(removeMessagesFromSnapshot(current, messageIds), updated),
+      );
+      history.removeMessages(messageIds);
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "批量删除消息失败");
     }
   }
 
@@ -441,364 +633,282 @@ export default function AppShell({ api }: AppProps) {
     );
   }
 
-  const discoveredCount = peers.length;
-  const readyCount = peers.filter((peer) => peer.trusted && peer.reachable).length;
+  const serviceStatusText = resolveServiceStatusText(snapshot.health.status);
+  const serviceStatusTone = resolveServiceStatusTone(snapshot.health.status);
+  const serviceNotice = resolveServiceNotice(snapshot.health);
+  const pairingBusy =
+    busyState.startingPairing ||
+    busyState.confirmingPairing ||
+    busyState.acceptingPairing ||
+    busyState.rejectingPairing;
 
-  function handleSelectPeer(peer: PeerSummary) {
-    setSelectedPeerId(peer.deviceId);
-    setPickedLocalFile(null);
-    if (
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(max-width: 940px)").matches
-    ) {
-      window.requestAnimationFrame(() => {
-        mainColumnRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    }
+  const deleteDescription = deleteTarget
+    ? deleteTarget.kind === "peer"
+      ? `解除后，本机将移除与「${resolveDisplayName(deleteTarget.peer)}」的会话、消息与传输记录；对方设备上的数据不受影响。`
+      : `删除后，本机将清空「${resolveSessionLabel(deleteTarget.conversation)}」的会话记录，但保留设备。`
+    : undefined;
+
+  let sidebar: ReactNode;
+  let main: ReactNode;
+
+  if (activeView === "devices") {
+    sidebar = (
+      <DevicesPanel
+        onDeletePeer={(peer) => setDeleteTarget({ kind: "peer", peer })}
+        onRenamePeer={setRenamePeerTarget}
+        onSelectDevice={handleSelectDevice}
+        onTogglePinPeer={(peer) => {
+          void handleTogglePinPeer(peer);
+        }}
+        peers={peers}
+        selectedDeviceId={selectedDevice?.deviceId}
+        sessions={sessions}
+      />
+    );
+    main = (
+      <DeviceWorkspace
+        device={selectedDevice}
+        onCreateConversation={(peerDeviceId) => {
+          void handleCreateConversation(peerDeviceId, "").catch(() => undefined);
+        }}
+        onOpenConversation={handleSelectConversation}
+        sessions={deviceSessions}
+      />
+    );
+  } else if (activeView === "add") {
+    sidebar = (
+      <AddDevicePanel
+        onAddPeerByAddress={handleAddPeerByAddress}
+        onSelectPeer={handleSelectPairingPeer}
+        peers={peers}
+        selectedPeerId={pairingPeer?.deviceId}
+      />
+    );
+    main = (
+      <PairingWorkspace
+        busy={pairingBusy}
+        onAcceptPairing={(pairingId) => {
+          void handleAcceptPairing(pairingId);
+        }}
+        onConfirmPairing={(pairingId) => {
+          void handleConfirmPairing(pairingId);
+        }}
+        onRejectPairing={(pairingId) => {
+          void handleRejectPairing(pairingId);
+        }}
+        onStartPairing={(peer) => {
+          void handleStartPairing(peer);
+        }}
+        peer={pairingPeer}
+      />
+    );
+  } else if (activeView === "settings") {
+    sidebar = (
+      <SettingsSidebar
+        localDeviceName={snapshot.localDeviceName}
+        serviceStatusText={serviceStatusText}
+        serviceStatusTone={serviceStatusTone}
+      />
+    );
+    main = (
+      <SettingsPanel
+        issues={snapshot.health.issues}
+        onSave={handleSaveSettings}
+        onThemeChange={setTheme}
+        settings={generalSettings}
+        settingsLoading={settingsLoading}
+        theme={theme}
+      />
+    );
+  } else {
+    sidebar = (
+      <SessionsPanel
+        devices={peers}
+        onCreateConversation={handleCreateConversation}
+        onDeleteConversation={(conversation) =>
+          setDeleteTarget({ kind: "conversation", conversation })
+        }
+        onRenameConversation={setRenameConversationTarget}
+        onSelectConversation={handleSelectConversation}
+        selectedConversationId={selectedSession?.conversationId}
+        sessions={sessions}
+      />
+    );
+    main = (
+      <ChatPane
+        anchored={history.anchored}
+        conversationId={selectedSession?.conversationId}
+        highlightMessageId={history.highlightMessageId}
+        historyError={history.error}
+        historyHasMore={history.hasMore}
+        historyLoading={history.loading}
+        messages={history.messages}
+        onClearPickedLocalFile={() => setPickedLocalFile(null)}
+        onDeleteMessage={handleDeleteMessage}
+        onDeleteMessages={handleDeleteMessages}
+        onJumpToLatest={history.jumpToLatest}
+        onLoadOlderMessages={history.loadOlder}
+        onPickLocalFile={handlePickLocalFile}
+        onSearchMessages={handleSearchMessages}
+        onSelectSearchHit={handleSelectSearchHit}
+        onSendAcceleratedFile={handleSendAcceleratedFile}
+        onSendFile={handleSendFile}
+        onSendText={handleSendText}
+        peer={selectedSession?.peer}
+        pickedLocalFile={pickedLocalFile}
+        pickingLocalFile={busyState.pickingLocalFile}
+        sendingAcceleratedFile={busyState.sendingAcceleratedFile}
+        sendingFile={busyState.sendingFile}
+        sendingText={busyState.sendingText}
+        serviceNotice={serviceNotice}
+        unreadBoundaryAt={
+          unreadBoundary &&
+          unreadBoundary.conversationId === selectedSession?.conversationId
+            ? unreadBoundary.at
+            : undefined
+        }
+      />
+    );
   }
 
   return (
-    <div className="ms-app">
-      <div className="ms-shell">
-        <header className="ms-appbar" role="banner" aria-label="shareme 工作台">
-          <div className="ms-appbar__identity">
-            <span className="ms-appbar__mark" aria-hidden="true">MS</span>
-            <div>
-              <span className="ms-eyebrow">shareme</span>
-              <strong className="ms-appbar__title">传输工作台</strong>
-              <span className="ms-appbar__copy">文字与文件都会直连传输，不经过云端。</span>
-            </div>
-          </div>
-          <div className="ms-appbar__meta">
-            <span className="ms-chip ms-chip--soft">本机设备</span>
-            <strong>{snapshot.localDeviceName}</strong>
-            <span className="ms-chip ms-chip--soft">已发现 {discoveredCount}</span>
-            <span className="ms-chip ms-chip--soft">
-              <span>已信任且可连接</span>
-              <strong className="ms-chip__count">{readyCount}</strong>
-            </span>
-          </div>
-        </header>
-
-        {commandError ? (
-          <section className="ms-command-error" role="alert">
-            {commandError}
-          </section>
-        ) : null}
-
-        <section
-          className={`ms-workbench${deviceDockCollapsed ? " is-dock-collapsed" : ""}`}
-          aria-label="传输工作台"
-        >
-          <DiscoveryPage
-            peers={peers}
-            selectedPeerId={selectedPeer?.deviceId}
-            onSelect={handleSelectPeer}
-            localDeviceName={snapshot.localDeviceName}
-            syncMode="点对点即时传输"
-            collapsed={deviceDockCollapsed}
-            onToggleCollapsed={() => setDeviceDockCollapsed((current) => !current)}
-          />
-
-          <main className="ms-main-column" ref={mainColumnRef} aria-label="会话工作区">
-            <ChatPane
-              peer={selectedPeer}
-              conversationId={selectedConversation?.conversationId}
-              messages={selectedMessages}
-              sendingText={busyState.sendingText}
-              sendingFile={busyState.sendingFile}
-              pickingLocalFile={busyState.pickingLocalFile}
-              sendingAcceleratedFile={busyState.sendingAcceleratedFile}
-              pickedLocalFile={pickedLocalFile}
-              historyHasMore={selectedHistoryHasMore}
-              historyLoading={selectedHistoryLoading}
-              historyError={selectedHistoryError}
-              onSendText={handleSendText}
-              onSendFile={handleSendFile}
-              onPickLocalFile={handlePickLocalFile}
-              onSendAcceleratedFile={handleSendAcceleratedFile}
-              onLoadOlderMessages={handleLoadOlderMessages}
-              onDeleteMessage={handleDeleteMessage}
-            />
-            <PairCodeDialog
-              peer={selectedPeer}
-              busy={busyState.startingPairing || busyState.confirmingPairing}
-              onStartPairing={handleStartPairing}
-              onConfirmPairing={handleConfirmPairing}
-            />
+    <>
+      <WorkbenchFrame
+        commandError={commandError}
+        main={
+          <main
+            aria-label={mainLabels[activeView]}
+            className="ms-main-column"
+            ref={mainColumnRef}
+          >
+            {main}
           </main>
-
-          <WorkbenchStatusPanel
-            health={snapshot.health}
-            lastEventSeq={snapshot.eventSeq ?? 0}
-            transfers={activeTransfers}
+        }
+        rail={
+          <WorkbenchNavRail
+            activeView={activeView}
+            localDeviceName={snapshot.localDeviceName}
+            onSelectView={setActiveView}
+            onToggleSidebar={toggleSidebar}
+            serviceStatusText={serviceStatusText}
+            serviceStatusTone={serviceStatusTone}
+            sidebarCollapsed={sidebarCollapsed}
+            unreadTotal={unreadTotal}
           />
-        </section>
-      </div>
-    </div>
+        }
+        sidebar={sidebar}
+        sidebarCollapsed={sidebarCollapsed}
+      />
+
+      {deleteTarget ? (
+        <ConfirmDialog
+          busy={managementBusy}
+          confirmLabel={deleteTarget.kind === "peer" ? "解除配对" : "删除"}
+          description={deleteDescription}
+          onCancel={() => {
+            if (!managementBusy) {
+              setDeleteTarget(undefined);
+            }
+          }}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
+          title={deleteTarget.kind === "peer" ? "解除配对" : "删除会话"}
+          tone="danger"
+        />
+      ) : null}
+
+      {renamePeerTarget ? (
+        <RenamePeerDialog
+          busy={managementBusy}
+          deviceName={renamePeerTarget.deviceName}
+          initialValue={renamePeerTarget.remarkName ?? renamePeerTarget.deviceName}
+          onCancel={() => {
+            if (!managementBusy) {
+              setRenamePeerTarget(undefined);
+            }
+          }}
+          onConfirm={(remarkName) => {
+            void handleRenamePeerConfirm(remarkName);
+          }}
+        />
+      ) : null}
+
+      {renameConversationTarget ? (
+        <RenameConversationDialog
+          busy={managementBusy}
+          deviceName={
+            renameConversationTarget.peer
+              ? resolveDisplayName(renameConversationTarget.peer)
+              : renameConversationTarget.peerDeviceName
+          }
+          initialValue={renameConversationTarget.name ?? ""}
+          onCancel={() => {
+            if (!managementBusy) {
+              setRenameConversationTarget(undefined);
+            }
+          }}
+          onConfirm={(name) => {
+            void handleRenameConversationConfirm(name);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
-function applyEvent(current: BootstrapSnapshot | null, event: AgentEvent): BootstrapSnapshot | null {
-  if (!current) {
-    return current;
+function resolveServiceStatusText(status: string): string {
+  if (status === "ok") {
+    return "本机服务已就绪";
   }
-
-  if (event.kind === "health.updated") {
-    return {
-      ...current,
-      health: {
-        ...current.health,
-        ...(event.payload as Partial<typeof current.health>),
-      },
-      eventSeq: event.eventSeq,
-    };
+  if (status === "degraded") {
+    return "网络状态需要关注";
   }
-
-  if (event.kind === "peer.updated") {
-    return {
-      ...upsertPeer(current, event.payload as Partial<PeerSnapshot> & { deviceId: string }),
-      eventSeq: event.eventSeq,
-    };
+  if (status === "error") {
+    return "传输服务异常";
   }
-
-  if (event.kind === "pairing.updated") {
-    return {
-      ...upsertPairing(current, event.payload as PairingSnapshot),
-      eventSeq: event.eventSeq,
-    };
-  }
-
-  if (event.kind === "message.upserted") {
-    const message = event.payload as MessageSnapshot;
-    let next = current;
-    const peerDeviceId = parsePeerDeviceIdFromConversation(message.conversationId);
-    if (peerDeviceId) {
-      next = ensureConversation(next, peerDeviceId, message.conversationId);
-    }
-    next = upsertMessage(next, message);
-    return { ...next, eventSeq: event.eventSeq };
-  }
-
-  if (event.kind === "transfer.updated") {
-    return {
-      ...upsertTransfer(current, event.payload as TransferSnapshot),
-      eventSeq: event.eventSeq,
-    };
-  }
-
-  return {
-    ...current,
-    eventSeq: Math.max(current.eventSeq ?? 0, event.eventSeq),
-  };
+  return "正在同步局域网状态";
 }
 
-function reconcileBootstrapSnapshot(
-  current: BootstrapSnapshot | null,
-  nextSnapshot: BootstrapSnapshot,
-): BootstrapSnapshot {
-  if (!current) {
-    return nextSnapshot;
+function resolveServiceStatusTone(status: string): "ok" | "warn" | "error" | "neutral" {
+  if (status === "ok") {
+    return "ok";
   }
-
-  const currentEventSeq = current.eventSeq ?? 0;
-  const nextEventSeq = nextSnapshot.eventSeq ?? 0;
-  if (nextEventSeq < currentEventSeq) {
-    return current;
+  if (status === "degraded") {
+    return "warn";
   }
-
-  return nextSnapshot;
+  if (status === "error") {
+    return "error";
+  }
+  return "neutral";
 }
 
-function pickDefaultPeerId(snapshot: BootstrapSnapshot): string | undefined {
-  return buildPeerSummaries(snapshot)[0]?.deviceId;
+function resolveServiceNotice(health: { status: string; issues?: string[] }): string | undefined {
+  if (health.issues?.length) {
+    return health.issues[0];
+  }
+  if (health.status !== "ok") {
+    return resolveServiceStatusText(health.status);
+  }
+  return undefined;
 }
 
-function buildPeerSummaries(snapshot: BootstrapSnapshot): PeerSummary[] {
-  const latestMessages = new Map<string, MessageSnapshot>();
-  for (const message of snapshot.messages) {
-    const current = latestMessages.get(message.conversationId);
-    if (!current || compareConversationMessage(current, message) < 0) {
-      latestMessages.set(message.conversationId, message);
-    }
-  }
-
-  const conversationsByPeer = new Map<string, ConversationSnapshot>();
-  for (const conversation of snapshot.conversations) {
-    conversationsByPeer.set(conversation.peerDeviceId, conversation);
-  }
-
-  const pairingsByPeer = new Map<string, PairingSnapshot>();
-  for (const pairing of snapshot.pairings) {
-    const current = pairingsByPeer.get(pairing.peerDeviceId);
-    if (!current || pairingPriority(pairing.status) > pairingPriority(current.status)) {
-      pairingsByPeer.set(pairing.peerDeviceId, pairing);
-    }
-  }
-
-  return [...snapshot.peers]
-    .map((peer) => {
-      const conversation = conversationsByPeer.get(peer.deviceId);
-      const preview = conversation
-        ? formatPeerPreview(latestMessages.get(conversation.conversationId))
-        : undefined;
-
-      return {
-        ...peer,
-        pairing: pairingsByPeer.get(peer.deviceId),
-        lastMessagePreview: preview,
-      };
-    })
-    .sort((left, right) => {
-      const priorityGap = peerPriority(left) - peerPriority(right);
-      if (priorityGap !== 0) {
-        return priorityGap;
-      }
-      return left.deviceName.localeCompare(right.deviceName, "zh-CN");
-    });
-}
-
-function formatPeerPreview(message?: MessageSnapshot): string | undefined {
-  if (!message) {
-    return undefined;
-  }
-  if (message.kind === "file") {
-    return message.direction === "incoming" ? "收到一个文件" : "发送了一个文件";
-  }
-  return message.body;
-}
-
-function pairingPriority(status: string): number {
-  if (status === "confirmed") {
-    return 3;
-  }
-  if (status === "pending") {
-    return 2;
-  }
-  if (status === "failed") {
-    return 1;
-  }
-  return 0;
-}
-
-function peerPriority(peer: PeerSummary): number {
-  if (peer.trusted && peer.reachable) {
-    return 0;
-  }
-  if (!peer.trusted && peer.reachable) {
-    return 1;
-  }
-  if (peer.trusted) {
-    return 2;
-  }
-  return 3;
-}
-
-function buildConversationMessages(
+function upsertConversation(
   snapshot: BootstrapSnapshot,
-  peerDeviceId: string,
-  olderMessages: MessageSnapshot[] = [],
-): ConversationMessage[] {
-  const conversationId = resolveConversationId(snapshot, peerDeviceId);
-  if (!conversationId) {
-    return [];
-  }
-
-  const transfersByMessageId = new Map<string, TransferSnapshot>();
-  for (const transfer of snapshot.transfers) {
-    transfersByMessageId.set(transfer.messageId, transfer);
-  }
-
-  const messagesByID = new Map<string, MessageSnapshot>();
-  for (const message of olderMessages) {
-    if (message.conversationId === conversationId) {
-      messagesByID.set(message.messageId, message);
-    }
-  }
-  for (const message of snapshot.messages) {
-    if (message.conversationId === conversationId) {
-      messagesByID.set(message.messageId, message);
-    }
-  }
-
-  return [...messagesByID.values()]
-    .sort(compareConversationMessage)
-    .map((message) => ({
-      ...message,
-      transfer: transfersByMessageId.get(message.messageId),
-    }));
-}
-
-function resolveConversationId(snapshot: BootstrapSnapshot, peerDeviceId: string): string | undefined {
-  return snapshot.conversations.find((conversation) => conversation.peerDeviceId === peerDeviceId)?.conversationId;
-}
-
-function ensureConversation(
-  snapshot: BootstrapSnapshot,
-  peerDeviceId: string,
-  conversationId = `conv-${peerDeviceId}`,
+  conversation: ConversationSnapshot,
 ): BootstrapSnapshot {
-  if (snapshot.conversations.some((conversation) => conversation.conversationId === conversationId)) {
-    return snapshot;
-  }
+  const conversations = snapshot.conversations.some(
+    (current) => current.conversationId === conversation.conversationId,
+  )
+    ? snapshot.conversations.map((current) =>
+        current.conversationId === conversation.conversationId ? conversation : current,
+      )
+    : [...snapshot.conversations, conversation];
 
   return {
     ...snapshot,
-    conversations: [
-      ...snapshot.conversations,
-      {
-        conversationId,
-        peerDeviceId,
-        peerDeviceName:
-          snapshot.peers.find((peer) => peer.deviceId === peerDeviceId)?.deviceName ?? peerDeviceId,
-        hasMoreHistory: false,
-        nextCursor: "",
-      },
-    ],
+    conversations,
   };
-}
-
-function mergeHistoryMessages(current: MessageSnapshot[], incoming: MessageSnapshot[]): MessageSnapshot[] {
-  const messagesByID = new Map<string, MessageSnapshot>();
-  for (const message of current) {
-    messagesByID.set(message.messageId, message);
-  }
-  for (const message of incoming) {
-    if (!messagesByID.has(message.messageId)) {
-      messagesByID.set(message.messageId, message);
-    }
-  }
-  return [...messagesByID.values()].sort(compareConversationMessage);
-}
-
-function removeMessageFromHistoryStateMap(
-  historyStateByConversation: Record<string, ConversationHistoryState | undefined>,
-  messageId: string,
-): Record<string, ConversationHistoryState | undefined> {
-  let changed = false;
-  const nextState: Record<string, ConversationHistoryState | undefined> = {};
-
-  for (const [conversationId, historyState] of Object.entries(historyStateByConversation)) {
-    if (!historyState) {
-      nextState[conversationId] = historyState;
-      continue;
-    }
-
-    const olderMessages = historyState.olderMessages.filter((message) => message.messageId !== messageId);
-    if (olderMessages.length === historyState.olderMessages.length) {
-      nextState[conversationId] = historyState;
-      continue;
-    }
-
-    changed = true;
-    nextState[conversationId] = {
-      ...historyState,
-      olderMessages,
-    };
-  }
-
-  return changed ? nextState : historyStateByConversation;
 }
 
 function upsertPeer(
@@ -855,21 +965,6 @@ function upsertMessage(snapshot: BootstrapSnapshot, message: MessageSnapshot): B
   };
 }
 
-function removeMessageFromSnapshot(snapshot: BootstrapSnapshot, messageId: string): BootstrapSnapshot {
-  const messages = snapshot.messages.filter((message) => message.messageId !== messageId);
-  const transfers = snapshot.transfers.filter((transfer) => transfer.messageId !== messageId);
-
-  if (messages.length === snapshot.messages.length && transfers.length === snapshot.transfers.length) {
-    return snapshot;
-  }
-
-  return {
-    ...snapshot,
-    messages,
-    transfers,
-  };
-}
-
 function upsertTransfer(snapshot: BootstrapSnapshot, transfer: TransferSnapshot): BootstrapSnapshot {
   const transfers = snapshot.transfers.some((current) => current.transferId === transfer.transferId)
     ? snapshot.transfers.map((current) =>
@@ -883,24 +978,12 @@ function upsertTransfer(snapshot: BootstrapSnapshot, transfer: TransferSnapshot)
   };
 }
 
-function upsertMessageForPeer(
-  snapshot: BootstrapSnapshot,
-  peerDeviceId: string,
-  message: MessageSnapshot,
-): BootstrapSnapshot {
-  return upsertMessage(ensureConversation(snapshot, peerDeviceId, message.conversationId), message);
-}
-
 function upsertOutgoingFile(
   snapshot: BootstrapSnapshot,
-  peerDeviceId: string,
+  conversationId: string,
   transfer: TransferSnapshot,
 ): BootstrapSnapshot {
-  const conversationId = resolveConversationId(snapshot, peerDeviceId) ?? `conv-${peerDeviceId}`;
-  const nextSnapshot = ensureConversation(snapshot, peerDeviceId, conversationId);
-  const withTransfer = upsertTransfer(nextSnapshot, transfer);
-
-  return upsertMessage(withTransfer, {
+  return upsertMessage(upsertTransfer(snapshot, transfer), {
     messageId: transfer.messageId,
     conversationId,
     direction: "outgoing",
@@ -913,15 +996,11 @@ function upsertOutgoingFile(
 
 function upsertOutgoingPickedFile(
   snapshot: BootstrapSnapshot,
-  peerDeviceId: string,
+  conversationId: string,
   pickedLocalFile: LocalFileSnapshot,
   transfer: TransferSnapshot,
 ): BootstrapSnapshot {
-  const conversationId = resolveConversationId(snapshot, peerDeviceId) ?? `conv-${peerDeviceId}`;
-  const nextSnapshot = ensureConversation(snapshot, peerDeviceId, conversationId);
-  const withTransfer = upsertTransfer(nextSnapshot, transfer);
-
-  return upsertMessage(withTransfer, {
+  return upsertMessage(upsertTransfer(snapshot, transfer), {
     messageId: transfer.messageId,
     conversationId,
     direction: "outgoing",
@@ -937,31 +1016,4 @@ function readWailsDropRuntime(): WailsDropRuntime | undefined {
     return undefined;
   }
   return (window as Window & { runtime?: WailsDropRuntime }).runtime;
-}
-
-function parsePeerDeviceIdFromConversation(conversationId: string): string | undefined {
-  if (!conversationId.startsWith("conv-")) {
-    return undefined;
-  }
-  return conversationId.slice(5);
-}
-
-function compareCreatedAt(left: string, right: string): number {
-  const leftValue = Date.parse(left);
-  const rightValue = Date.parse(right);
-
-  const leftValid = Number.isFinite(leftValue);
-  const rightValid = Number.isFinite(rightValue);
-  if (leftValid && rightValid) {
-    return leftValue - rightValue;
-  }
-  return left.localeCompare(right);
-}
-
-function compareConversationMessage(left: MessageSnapshot, right: MessageSnapshot): number {
-  const createdAtGap = compareCreatedAt(left.createdAt, right.createdAt);
-  if (createdAtGap !== 0) {
-    return createdAtGap;
-  }
-  return left.messageId.localeCompare(right.messageId, "en");
 }

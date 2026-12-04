@@ -15,6 +15,7 @@ type Peer struct {
 	DeviceName        string
 	PinnedFingerprint string
 	RemarkName        string
+	Pinned            bool
 	Trusted           bool
 	UpdatedAt         time.Time
 }
@@ -22,7 +23,9 @@ type Peer struct {
 type Conversation struct {
 	ConversationID string
 	PeerDeviceID   string
+	Name           string
 	UpdatedAt      time.Time
+	LastReadAt     time.Time
 }
 
 type Message struct {

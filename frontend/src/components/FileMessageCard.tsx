@@ -28,6 +28,7 @@ export function FileMessageCard({ message, transfer, onDelete }: FileMessageCard
   const hasTelemetry = hasTransferTelemetry(transfer, transferState);
   const isImage = isImageFile(transfer?.fileName ?? message.body);
   const fileRemoved = message.kind === "file" && message.fileExists === false;
+  const showProgress = hasTransfer && transfer?.active === true && hasTelemetry && !fileRemoved;
   const rawPercent = hasTelemetry
     ? clampPercent(
         transfer?.progressPercent ??
@@ -133,7 +134,7 @@ export function FileMessageCard({ message, transfer, onDelete }: FileMessageCard
         </div>
       ) : null}
 
-      {hasTransfer && hasTelemetry && !fileRemoved ? (
+      {showProgress ? (
         <div className="ms-file-card__progress">
           <div
             className="ms-file-card__progress-track"

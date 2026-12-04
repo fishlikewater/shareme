@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveDefaultDownloadDirPrefersSystemDownloadsWhenUsable(t *testing.T) {
@@ -330,6 +331,12 @@ func TestDefaultConfigUsesFixedPorts(t *testing.T) {
 	if cfg.DiscoveryUDPPort != 19091 {
 		t.Fatalf("expected discovery port 19091, got %d", cfg.DiscoveryUDPPort)
 	}
+	if cfg.DiscoveryBroadcastAddr != "" {
+		t.Fatalf("expected automatic broadcast targets by default, got %q", cfg.DiscoveryBroadcastAddr)
+	}
+	if cfg.DiscoveryInterval != 2*time.Second {
+		t.Fatalf("expected discovery interval 2s, got %s", cfg.DiscoveryInterval)
+	}
 	if cfg.DeviceName == "" {
 		t.Fatal("expected default device name")
 	}
@@ -346,6 +353,7 @@ func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
 	t.Setenv("SHAREME_DISCOVERY_UDP_PORT", "52352")
 	t.Setenv("SHAREME_DISCOVERY_LISTEN_ADDR", "127.0.0.1:52352")
 	t.Setenv("SHAREME_DISCOVERY_BROADCAST_ADDR", "127.0.0.1:52362")
+	t.Setenv("SHAREME_DISCOVERY_INTERVAL", "750ms")
 	t.Setenv("SHAREME_DATA_DIR", t.TempDir())
 	t.Setenv("SHAREME_DEVICE_NAME", "客厅电脑")
 
@@ -371,6 +379,9 @@ func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
 	if cfg.DiscoveryBroadcastAddr != "127.0.0.1:52362" {
 		t.Fatalf("expected overridden discovery broadcast addr, got %s", cfg.DiscoveryBroadcastAddr)
 	}
+	if cfg.DiscoveryInterval != 750*time.Millisecond {
+		t.Fatalf("expected overridden discovery interval, got %s", cfg.DiscoveryInterval)
+	}
 	if cfg.DataDir == "" {
 		t.Fatal("expected data dir")
 	}
@@ -379,6 +390,42 @@ func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
 	}
 	if cfg.IdentityFilePath == "" || cfg.DefaultDownloadDir == "" {
 		t.Fatalf("expected derived paths, got %#v", cfg)
+	}
+}
+
+func TestDefaultConfigAPISettings(t *testing.T) {
+	t.Setenv("SHAREME_DATA_DIR", t.TempDir())
+
+	cfg := Default()
+	if !cfg.APIEnabled {
+		t.Fatal("expected LAN API to be enabled by default")
+	}
+	if cfg.APIListenAddr != ":52400" {
+		t.Fatalf("expected default api listen addr :52400, got %q", cfg.APIListenAddr)
+	}
+}
+
+func TestDefaultConfigAPIEnvironmentOverrides(t *testing.T) {
+	t.Setenv("SHAREME_DATA_DIR", t.TempDir())
+	t.Setenv("SHAREME_API_ENABLED", "false")
+	t.Setenv("SHAREME_API_LISTEN_ADDR", "127.0.0.1:52399")
+
+	cfg := Default()
+	if cfg.APIEnabled {
+		t.Fatal("expected LAN API to be disabled by override")
+	}
+	if cfg.APIListenAddr != "127.0.0.1:52399" {
+		t.Fatalf("expected overridden api listen addr, got %q", cfg.APIListenAddr)
+	}
+}
+
+func TestDefaultConfigAPIListenAddrFallsBackOnInvalidOverride(t *testing.T) {
+	t.Setenv("SHAREME_DATA_DIR", t.TempDir())
+	t.Setenv("SHAREME_API_LISTEN_ADDR", "not-a-listen-addr")
+
+	cfg := Default()
+	if cfg.APIListenAddr != ":52400" {
+		t.Fatalf("expected invalid api listen addr to fall back to default, got %q", cfg.APIListenAddr)
 	}
 }
 

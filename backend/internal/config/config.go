@@ -1,10 +1,12 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type AppConfig struct {
@@ -15,6 +17,9 @@ type AppConfig struct {
 	DiscoveryUDPPort       int
 	DiscoveryListenAddr    string
 	DiscoveryBroadcastAddr string
+	DiscoveryInterval      time.Duration
+	APIEnabled             bool
+	APIListenAddr          string
 	DataDir                string
 	DatabasePath           string
 	LogDir                 string
@@ -57,6 +62,9 @@ func LoadDefault() (AppConfig, error) {
 		AcceleratedDataPort: 19092,
 		AcceleratedEnabled:  true,
 		DiscoveryUDPPort:    19091,
+		DiscoveryInterval:   2 * time.Second,
+		APIEnabled:          true,
+		APIListenAddr:       ":52400",
 		DataDir:             layout.RootDir,
 		DatabasePath:        layout.DatabasePath,
 		LogDir:              layout.LogDir,
@@ -86,12 +94,24 @@ func LoadDefault() (AppConfig, error) {
 	}
 
 	cfg.DiscoveryListenAddr = ":" + strconv.Itoa(cfg.DiscoveryUDPPort)
-	cfg.DiscoveryBroadcastAddr = "255.255.255.255:" + strconv.Itoa(cfg.DiscoveryUDPPort)
+	cfg.DiscoveryBroadcastAddr = ""
 	if value := strings.TrimSpace(os.Getenv("SHAREME_DISCOVERY_LISTEN_ADDR")); value != "" {
 		cfg.DiscoveryListenAddr = value
 	}
 	if value := strings.TrimSpace(os.Getenv("SHAREME_DISCOVERY_BROADCAST_ADDR")); value != "" {
 		cfg.DiscoveryBroadcastAddr = value
+	}
+	if value, ok := lookupEnvDuration("SHAREME_DISCOVERY_INTERVAL"); ok {
+		cfg.DiscoveryInterval = value
+	}
+
+	if value, ok := lookupEnvBool("SHAREME_API_ENABLED"); ok {
+		cfg.APIEnabled = value
+	}
+	if value := strings.TrimSpace(os.Getenv("SHAREME_API_LISTEN_ADDR")); value != "" {
+		if _, err := net.ResolveTCPAddr("tcp", value); err == nil {
+			cfg.APIListenAddr = value
+		}
 	}
 
 	cfg.DefaultDownloadDir = resolveConfiguredDownloadDir(settings.DownloadDir, cfg.DataDir)
@@ -149,6 +169,19 @@ func lookupEnvBool(key string) (bool, bool) {
 	parsed, err := strconv.ParseBool(value)
 	if err != nil {
 		return false, false
+	}
+	return parsed, true
+}
+
+func lookupEnvDuration(key string) (time.Duration, bool) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return 0, false
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		return 0, false
 	}
 	return parsed, true
 }

@@ -26,10 +26,14 @@ export type HealthSnapshot = {
 export type PeerSnapshot = {
   deviceId: string;
   deviceName: string;
+  remarkName?: string;
+  pinned?: boolean;
   trusted: boolean;
   online: boolean;
   reachable: boolean;
   agentTcpPort?: number;
+  protocolVersion?: string;
+  compatible?: boolean;
   lastKnownAddr?: string;
 };
 
@@ -39,12 +43,21 @@ export type PairingSnapshot = {
   peerDeviceName: string;
   shortCode: string;
   status: string;
+  expiresAt?: string;
+  initiator?: boolean;
+  localAccepted?: boolean;
+  peerFingerprint?: string;
+  localFingerprint?: string;
 };
 
 export type ConversationSnapshot = {
   conversationId: string;
   peerDeviceId: string;
   peerDeviceName: string;
+  name?: string;
+  updatedAt?: string;
+  unreadCount?: number;
+  lastReadAt?: string;
   hasMoreHistory?: boolean;
   nextCursor?: string;
 };
@@ -52,6 +65,7 @@ export type ConversationSnapshot = {
 export type MessageSnapshot = {
   messageId: string;
   conversationId: string;
+  peerDeviceId?: string;
   direction: MessageDirection;
   kind: MessageKind;
   body: string;
@@ -83,6 +97,12 @@ export type LocalFileSnapshot = {
   acceleratedEligible: boolean;
 };
 
+export type SettingsSnapshot = {
+  deviceName: string;
+  downloadDir: string;
+  maxAutoAcceptFileMB: number;
+};
+
 export type BootstrapSnapshot = {
   localDeviceName: string;
   health: HealthSnapshot;
@@ -101,14 +121,26 @@ export type MessageHistoryPage = {
   nextCursor?: string;
 };
 
+export type MessageSearchHit = {
+  message: MessageSnapshot;
+  cursor: string;
+};
+
+export type MessageSearchPage = {
+  hits: MessageSearchHit[];
+};
+
 export type AgentEvent = {
   eventSeq: number;
   kind:
     | "health.updated"
     | "peer.updated"
+    | "peer.removed"
     | "pairing.updated"
     | "message.upserted"
     | "transfer.updated"
+    | "conversation.updated"
+    | "conversation.removed"
     | string;
   payload: Record<string, unknown>;
 };
@@ -116,6 +148,7 @@ export type AgentEvent = {
 export type PeerSummary = PeerSnapshot & {
   pairing?: PairingSnapshot;
   lastMessagePreview?: string;
+  lastMessageAt?: string;
 };
 
 export type ConversationMessage = MessageSnapshot & {

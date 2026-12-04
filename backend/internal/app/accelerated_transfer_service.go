@@ -58,7 +58,7 @@ const acceleratedPrepareAckTimeoutMillis = 15000
 
 func (s *RuntimeService) SendAcceleratedFile(
 	ctx context.Context,
-	peerDeviceID string,
+	conversationID string,
 	localFileID string,
 ) (TransferSnapshot, error) {
 	lease, err := s.ResolveLocalFile(localFileID)
@@ -66,12 +66,12 @@ func (s *RuntimeService) SendAcceleratedFile(
 		return TransferSnapshot{}, err
 	}
 	if !s.cfg.AcceleratedEnabled || lease.Size < multipartThreshold {
-		return s.sendLeaseViaStandardPath(ctx, peerDeviceID, lease)
+		return s.sendLeaseViaStandardPath(ctx, conversationID, lease)
 	}
 
 	transport, ok := s.transport.(AcceleratedTransport)
 	if !ok {
-		return s.sendLeaseViaStandardPath(ctx, peerDeviceID, lease)
+		return s.sendLeaseViaStandardPath(ctx, conversationID, lease)
 	}
 
 	localDevice, ok, err := s.store.LoadLocalDevice()
@@ -81,23 +81,10 @@ func (s *RuntimeService) SendAcceleratedFile(
 	if !ok {
 		return TransferSnapshot{}, fmt.Errorf("local device not initialized")
 	}
-	trustedPeer, ok, err := s.trustedPeer(peerDeviceID)
-	if err != nil {
-		return TransferSnapshot{}, fmt.Errorf("list trusted peers: %w", err)
-	}
-	if !ok {
-		return TransferSnapshot{}, fmt.Errorf("peer %s is not trusted", peerDeviceID)
-	}
 
-	peer, ok := findDiscoveryPeer(s.discovery.List(), peerDeviceID)
-	if !ok {
-		return TransferSnapshot{}, fmt.Errorf("peer %s not found", peerDeviceID)
-	}
-	peer.PinnedFingerprint = trustedPeer.PinnedFingerprint
-
-	conversation, err := s.store.EnsureConversation(peerDeviceID)
+	conversation, peer, err := s.resolveConversationPeer(conversationID)
 	if err != nil {
-		return TransferSnapshot{}, fmt.Errorf("ensure conversation: %w", err)
+		return TransferSnapshot{}, err
 	}
 
 	message := session.NewService().NewTextMessage(conversation.ConversationID, lease.DisplayName)
@@ -266,6 +253,9 @@ func (s *RuntimeService) PrepareAcceleratedTransfer(
 	if request.FileSize <= 0 {
 		return protocol.AcceleratedPrepareResponse{}, fmt.Errorf("invalid file size: %d", request.FileSize)
 	}
+	if err := s.ensureIncomingFileAllowed(request.FileSize); err != nil {
+		return protocol.AcceleratedPrepareResponse{}, err
+	}
 
 	s.markPeerDirectActive(ctx, request.SenderDeviceID, request.AgentTCPPort)
 	if !s.isTrustedPeer(request.SenderDeviceID) {
@@ -279,7 +269,7 @@ func (s *RuntimeService) PrepareAcceleratedTransfer(
 
 	chunkSize, initialStripes, maxStripes := recommendedAcceleratedProfile(request.FileSize)
 	maxInFlightBytes := recommendedAcceleratedInFlightWindow(chunkSize, maxStripes)
-	receiver, err := transfer.NewAcceleratedReceiver(s.cfg.DefaultDownloadDir, request.FileName, request.FileSize, chunkSize)
+	receiver, err := transfer.NewAcceleratedReceiver(s.runtimeDownloadDir(), request.FileName, request.FileSize, chunkSize)
 	if err != nil {
 		return protocol.AcceleratedPrepareResponse{}, fmt.Errorf("create accelerated receiver: %w", err)
 	}
@@ -474,7 +464,7 @@ func (s *RuntimeService) AuthorizeAcceleratedComplete(
 
 func (s *RuntimeService) sendLeaseViaStandardPath(
 	ctx context.Context,
-	peerDeviceID string,
+	conversationID string,
 	lease localfile.Lease,
 ) (TransferSnapshot, error) {
 	file, err := os.Open(lease.Path)
@@ -482,7 +472,7 @@ func (s *RuntimeService) sendLeaseViaStandardPath(
 		return TransferSnapshot{}, err
 	}
 	defer file.Close()
-	return s.SendFile(ctx, peerDeviceID, lease.DisplayName, lease.Size, file)
+	return s.SendFile(ctx, conversationID, lease.DisplayName, lease.Size, file)
 }
 
 func (s *RuntimeService) failOutgoingAcceleratedTransfer(

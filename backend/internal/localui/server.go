@@ -144,14 +144,24 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleStartPairing(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/pairings/") && strings.HasSuffix(r.URL.Path, "/confirm"):
 		s.handleConfirmPairing(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/pairings/") && strings.HasSuffix(r.URL.Path, "/accept"):
+		s.handleAcceptPairing(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/pairings/") && strings.HasSuffix(r.URL.Path, "/reject"):
+		s.handleRejectPairing(w, r)
+	case r.URL.Path == "/api/peers/manual":
+		s.handleAddPeerByAddress(w, r)
 	case r.URL.Path == "/api/local-files/pick":
 		s.handlePickLocalFile(w, r)
+	case r.URL.Path == "/api/conversations":
+		s.handleCreateConversation(w, r)
+	case r.URL.Path == "/api/settings":
+		s.handleSettings(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/peers/"):
 		s.handlePeerRoutes(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/messages/"):
 		s.handleDeleteMessage(w, r)
-	case strings.HasPrefix(r.URL.Path, "/api/conversations/") && strings.HasSuffix(r.URL.Path, "/messages"):
-		s.handleListMessageHistory(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/conversations/"):
+		s.handleConversationRoutes(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -265,17 +275,153 @@ func (s *Server) handleConfirmPairing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
+func (s *Server) handleAcceptPairing(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	pairingID, ok := extractPathValue(r.URL.Path, "/api/pairings/", "/accept")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	snapshot, err := s.service.AcceptPairing(r.Context(), pairingID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleRejectPairing(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	pairingID, ok := extractPathValue(r.URL.Path, "/api/pairings/", "/reject")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	snapshot, err := s.service.RejectPairing(r.Context(), pairingID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleAddPeerByAddress(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var request struct {
+		Address string `json:"address"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(request.Address) == "" {
+		http.Error(w, "address is required", http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.AddPeerByAddress(r.Context(), request.Address)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
 func (s *Server) handlePeerRoutes(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case strings.HasSuffix(r.URL.Path, "/messages/text"):
-		s.handleSendText(w, r)
-	case strings.HasSuffix(r.URL.Path, "/transfers/browser-upload"):
-		s.handleBrowserUpload(w, r)
-	case strings.HasSuffix(r.URL.Path, "/transfers/accelerated"):
-		s.handleAccelerated(w, r)
+	case strings.HasSuffix(r.URL.Path, "/remark"):
+		s.handleSetPeerRemark(w, r)
+	case strings.HasSuffix(r.URL.Path, "/pinned"):
+		s.handleSetPeerPinned(w, r)
+	case isBareResourcePath(r.URL.Path, "/api/peers/"):
+		s.handleDeletePeer(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleDeletePeer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.service.DeletePeer(r.Context(), peerDeviceID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSetPeerRemark(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "/remark")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	var request struct {
+		RemarkName string `json:"remarkName"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.SetPeerRemark(r.Context(), peerDeviceID, request.RemarkName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleSetPeerPinned(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "/pinned")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	var request struct {
+		Pinned bool `json:"pinned"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.SetPeerPinned(r.Context(), peerDeviceID, request.Pinned)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +430,7 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "/messages/text")
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/messages/text")
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -298,7 +444,7 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snapshot, err := s.service.SendText(r.Context(), peerDeviceID, request.Body)
+	snapshot, err := s.service.SendText(r.Context(), conversationID, request.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -312,7 +458,7 @@ func (s *Server) handleBrowserUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "/transfers/browser-upload")
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/transfers/browser-upload")
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -354,7 +500,7 @@ func (s *Server) handleBrowserUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			snapshot, err := s.service.SendFile(r.Context(), peerDeviceID, fileName, fileSize, part)
+			snapshot, err := s.service.SendFile(r.Context(), conversationID, fileName, fileSize, part)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -387,7 +533,7 @@ func (s *Server) handleAccelerated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	peerDeviceID, ok := extractPathValue(r.URL.Path, "/api/peers/", "/transfers/accelerated")
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/transfers/accelerated")
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -401,12 +547,207 @@ func (s *Server) handleAccelerated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snapshot, err := s.service.SendAcceleratedFile(r.Context(), peerDeviceID, request.LocalFileID)
+	snapshot, err := s.service.SendAcceleratedFile(r.Context(), conversationID, request.LocalFileID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleConversationRoutes(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/messages/search"):
+		s.handleSearchMessages(w, r)
+	case strings.HasSuffix(r.URL.Path, "/messages/delete"):
+		s.handleRemoveMessages(w, r)
+	case strings.HasSuffix(r.URL.Path, "/messages/text"):
+		s.handleSendText(w, r)
+	case strings.HasSuffix(r.URL.Path, "/messages"):
+		s.handleListMessageHistory(w, r)
+	case strings.HasSuffix(r.URL.Path, "/transfers/browser-upload"):
+		s.handleBrowserUpload(w, r)
+	case strings.HasSuffix(r.URL.Path, "/transfers/accelerated"):
+		s.handleAccelerated(w, r)
+	case strings.HasSuffix(r.URL.Path, "/name"):
+		s.handleSetConversationName(w, r)
+	case strings.HasSuffix(r.URL.Path, "/read"):
+		s.handleMarkConversationRead(w, r)
+	case isBareResourcePath(r.URL.Path, "/api/conversations/"):
+		s.handleDeleteConversation(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var request struct {
+		PeerDeviceID string `json:"peerDeviceId"`
+		Name         string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.CreateConversation(r.Context(), request.PeerDeviceID, request.Name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleSetConversationName(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/name")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	var request struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.SetConversationName(r.Context(), conversationID, request.Name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleRemoveMessages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/messages/delete")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	var request struct {
+		MessageIDs []string `json:"messageIds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	snapshot, err := s.service.RemoveMessages(r.Context(), conversationID, request.MessageIDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		settings, err := s.service.GetSettings()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, settings)
+	case http.MethodPost:
+		var settings appruntime.SettingsSnapshot
+		if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		updated, err := s.service.UpdateSettings(settings)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.service.DeleteConversation(r.Context(), conversationID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleMarkConversationRead(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/read")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	snapshot, err := s.service.MarkConversationRead(r.Context(), conversationID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleSearchMessages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	conversationID, ok := extractPathValue(r.URL.Path, "/api/conversations/", "/messages/search")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		http.Error(w, "q is required", http.StatusBadRequest)
+		return
+	}
+
+	page, err := s.service.SearchMessages(r.Context(), conversationID, query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleListMessageHistory(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +762,20 @@ func (s *Server) handleListMessageHistory(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	snapshot, err := s.service.ListMessageHistory(r.Context(), conversationID, r.URL.Query().Get("beforeCursor"))
+	beforeCursor := r.URL.Query().Get("beforeCursor")
+	endingAtCursor := r.URL.Query().Get("endingAtCursor")
+	if beforeCursor != "" && endingAtCursor != "" {
+		http.Error(w, "beforeCursor 与 endingAtCursor 不能同时使用", http.StatusBadRequest)
+		return
+	}
+
+	var snapshot appruntime.MessageHistoryPageSnapshot
+	var err error
+	if endingAtCursor != "" {
+		snapshot, err = s.service.ListMessageHistoryEndingAt(r.Context(), conversationID, endingAtCursor)
+	} else {
+		snapshot, err = s.service.ListMessageHistory(r.Context(), conversationID, beforeCursor)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -513,6 +867,14 @@ func extractPathValue(requestPath string, prefix string, suffix string) (string,
 		return "", false
 	}
 	return value, true
+}
+
+func isBareResourcePath(requestPath string, prefix string) bool {
+	if !strings.HasPrefix(requestPath, prefix) {
+		return false
+	}
+	rest := strings.Trim(strings.TrimPrefix(requestPath, prefix), "/")
+	return rest != "" && !strings.Contains(rest, "/")
 }
 
 func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {

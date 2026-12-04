@@ -40,10 +40,20 @@ describe("createLocalhostApiClient", () => {
     await api.bootstrap();
     await api.startPairing("peer-1");
     await api.confirmPairing("pair-1");
-    await api.sendText("peer-1", "hello");
+    await api.addPeerByAddress("192.168.1.30:19090");
+    await api.createConversation("peer-1", "项目群");
+    await api.setConversationName("conv-2", "重命名后");
+    await api.sendText("conv-1", "hello");
     await api.pickLocalFile();
-    await api.sendAcceleratedFile("peer-1", "local-file-1");
+    await api.sendAcceleratedFile("conv-1", "local-file-1");
     await api.listMessageHistory("conv-1", "cursor/1");
+    await api.removeMessages("conv-2", ["msg-1", "msg-2"]);
+    await api.getSettings();
+    await api.updateSettings({
+      deviceName: "新电脑",
+      downloadDir: "D:/downloads",
+      maxAutoAcceptFileMB: 512,
+    });
 
     expect(fetchFn.mock.calls).toEqual([
       [
@@ -68,7 +78,28 @@ describe("createLocalhostApiClient", () => {
         }),
       ],
       [
-        "http://127.0.0.1:52350/api/peers/peer-1/messages/text",
+        "http://127.0.0.1:52350/api/peers/manual",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ address: "192.168.1.30:19090" }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ peerDeviceId: "peer-1", name: "项目群" }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-2/name",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ name: "重命名后" }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-1/messages/text",
         expect.objectContaining({
           method: "POST",
           body: JSON.stringify({ body: "hello" }),
@@ -81,7 +112,7 @@ describe("createLocalhostApiClient", () => {
         }),
       ],
       [
-        "http://127.0.0.1:52350/api/peers/peer-1/transfers/accelerated",
+        "http://127.0.0.1:52350/api/conversations/conv-1/transfers/accelerated",
         expect.objectContaining({
           method: "POST",
           body: JSON.stringify({ localFileId: "local-file-1" }),
@@ -92,6 +123,32 @@ describe("createLocalhostApiClient", () => {
         expect.objectContaining({
           headers: expect.objectContaining({
             "Content-Type": "application/json",
+          }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-2/messages/delete",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ messageIds: ["msg-1", "msg-2"] }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/settings",
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            "Content-Type": "application/json",
+          }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/settings",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            deviceName: "新电脑",
+            downloadDir: "D:/downloads",
+            maxAutoAcceptFileMB: 512,
           }),
         }),
       ],
@@ -114,11 +171,11 @@ describe("createLocalhostApiClient", () => {
       pickFile,
     });
 
-    await api.sendFile("peer-1");
+    await api.sendFile("conv-1");
 
     expect(pickFile).toHaveBeenCalledTimes(1);
     expect(fetchFn).toHaveBeenCalledWith(
-      "http://127.0.0.1:52350/api/peers/peer-1/transfers/browser-upload",
+      "http://127.0.0.1:52350/api/conversations/conv-1/transfers/browser-upload",
       expect.objectContaining({
         method: "POST",
         body: expect.any(FormData),
@@ -151,7 +208,7 @@ describe("createLocalhostApiClient", () => {
       pickFile,
     });
 
-    await api.sendFile("peer-1", droppedFile);
+    await api.sendFile("conv-1", droppedFile);
 
     expect(pickFile).not.toHaveBeenCalled();
     const form = fetchFn.mock.calls[0]?.[1]?.body;
@@ -161,6 +218,86 @@ describe("createLocalhostApiClient", () => {
     expect((uploadedFile as File).name).toBe(droppedFile.name);
     expect((uploadedFile as File).size).toBe(droppedFile.size);
     expect((form as FormData).get("fileSize")).toBe(String(droppedFile.size));
+  });
+
+  it("管理类调用映射到约定的 endpoints 并在出错时传播响应文本", async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+      text: async () => "",
+    });
+    const { createLocalhostApiClient } = await import("./localhost-api");
+    const api = createLocalhostApiClient({
+      origin: "http://127.0.0.1:52350",
+      fetchFn,
+      createEventSource: vi.fn(),
+      pickFile: vi.fn(),
+    });
+
+    await api.deletePeer("peer-1");
+    await api.deleteConversation("conv-1");
+    await api.setPeerRemark("peer-1", "老板");
+    await api.setPeerPinned("peer-1", true);
+    await api.markConversationRead("conv-1");
+    await api.searchMessages("conv-1", "100% done");
+    await api.listMessageHistoryEndingAt("conv-1", "cursor/2");
+
+    expect(fetchFn.mock.calls).toEqual([
+      ["http://127.0.0.1:52350/api/peers/peer-1", { method: "DELETE" }],
+      ["http://127.0.0.1:52350/api/conversations/conv-1", { method: "DELETE" }],
+      [
+        "http://127.0.0.1:52350/api/peers/peer-1/remark",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ remarkName: "老板" }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/peers/peer-1/pinned",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ pinned: true }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-1/read",
+        expect.objectContaining({
+          method: "POST",
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-1/messages/search?q=100%25%20done",
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            "Content-Type": "application/json",
+          }),
+        }),
+      ],
+      [
+        "http://127.0.0.1:52350/api/conversations/conv-1/messages?endingAtCursor=cursor%2F2",
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            "Content-Type": "application/json",
+          }),
+        }),
+      ],
+    ]);
+
+    fetchFn.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({}),
+      text: async () => "peer not found",
+    });
+    await expect(api.deletePeer("missing")).rejects.toThrow("peer not found");
+
+    fetchFn.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({}),
+      text: async () => "请输入搜索关键词",
+    });
+    await expect(api.searchMessages("conv-1", " ")).rejects.toThrow("请输入搜索关键词");
   });
 
   it("SSE 基于 eventSeq 去重，并在 reconnect 后从最新序号续接", async () => {

@@ -9,20 +9,34 @@ import (
 
 	"shareme/backend/internal/app"
 	"shareme/backend/internal/localfile"
-
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type RuntimeCommands interface {
 	Bootstrap() (app.BootstrapSnapshot, error)
 	StartPairing(ctx context.Context, peerDeviceID string) (app.PairingSnapshot, error)
 	ConfirmPairing(ctx context.Context, pairingID string) (app.PairingSnapshot, error)
-	SendTextMessage(ctx context.Context, peerDeviceID string, body string) (app.MessageSnapshot, error)
-	SendFile(ctx context.Context, peerDeviceID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error)
+	AcceptPairing(ctx context.Context, pairingID string) (app.PairingSnapshot, error)
+	RejectPairing(ctx context.Context, pairingID string) (app.PairingSnapshot, error)
+	AddPeerByAddress(ctx context.Context, address string) (app.PeerSnapshot, error)
+	CreateConversation(ctx context.Context, peerDeviceID string, name string) (app.ConversationSnapshot, error)
+	SetConversationName(ctx context.Context, conversationID string, name string) (app.ConversationSnapshot, error)
+	SendTextMessage(ctx context.Context, conversationID string, body string) (app.MessageSnapshot, error)
+	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error)
 	RegisterLocalFile(ctx context.Context, path string) (app.LocalFileSnapshot, error)
-	SendAcceleratedFile(ctx context.Context, peerDeviceID string, localFileID string) (app.TransferSnapshot, error)
+	PickLocalFile(ctx context.Context) (app.LocalFileSnapshot, error)
+	SendAcceleratedFile(ctx context.Context, conversationID string, localFileID string) (app.TransferSnapshot, error)
 	ListMessageHistory(ctx context.Context, conversationID string, beforeCursor string) (app.MessageHistoryPageSnapshot, error)
+	ListMessageHistoryEndingAt(ctx context.Context, conversationID string, endingAtCursor string) (app.MessageHistoryPageSnapshot, error)
+	SearchMessages(ctx context.Context, conversationID string, query string) (app.MessageSearchPageSnapshot, error)
 	RemoveMessage(ctx context.Context, messageID string) error
+	RemoveMessages(ctx context.Context, conversationID string, messageIDs []string) (app.ConversationSnapshot, error)
+	DeletePeer(ctx context.Context, deviceID string) error
+	DeleteConversation(ctx context.Context, conversationID string) error
+	SetPeerRemark(ctx context.Context, deviceID string, remarkName string) (app.PeerSnapshot, error)
+	SetPeerPinned(ctx context.Context, deviceID string, pinned bool) (app.PeerSnapshot, error)
+	MarkConversationRead(ctx context.Context, conversationID string) (app.ConversationSnapshot, error)
+	GetSettings() (app.SettingsSnapshot, error)
+	UpdateSettings(settings app.SettingsSnapshot) (app.SettingsSnapshot, error)
 }
 
 type ServiceResolver func() RuntimeCommands
@@ -31,13 +45,10 @@ type Dialogs interface {
 	OpenFile(ctx context.Context) (string, error)
 }
 
-type WailsDialogs struct{}
+type unavailableDialogs struct{}
 
-func (WailsDialogs) OpenFile(ctx context.Context) (string, error) {
-	if ctx == nil {
-		return "", fmt.Errorf("desktop context not initialized")
-	}
-	return wailsruntime.OpenFileDialog(ctx, wailsruntime.OpenDialogOptions{})
+func (unavailableDialogs) OpenFile(context.Context) (string, error) {
+	return "", fmt.Errorf("file dialog is not available")
 }
 
 type Bridge struct {
@@ -47,7 +58,7 @@ type Bridge struct {
 
 func NewBridge(resolveService ServiceResolver, dialogs Dialogs) *Bridge {
 	if dialogs == nil {
-		dialogs = WailsDialogs{}
+		dialogs = unavailableDialogs{}
 	}
 	return &Bridge{
 		resolveService: resolveService,
@@ -79,23 +90,63 @@ func (b *Bridge) ConfirmPairing(ctx context.Context, pairingID string) (app.Pair
 	return service.ConfirmPairing(ctx, pairingID)
 }
 
-func (b *Bridge) SendText(ctx context.Context, peerDeviceID string, body string) (app.MessageSnapshot, error) {
+func (b *Bridge) AddPeerByAddress(ctx context.Context, address string) (app.PeerSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.PeerSnapshot{}, err
+	}
+	return service.AddPeerByAddress(ctx, address)
+}
+
+func (b *Bridge) AcceptPairing(ctx context.Context, pairingID string) (app.PairingSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.PairingSnapshot{}, err
+	}
+	return service.AcceptPairing(ctx, pairingID)
+}
+
+func (b *Bridge) RejectPairing(ctx context.Context, pairingID string) (app.PairingSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.PairingSnapshot{}, err
+	}
+	return service.RejectPairing(ctx, pairingID)
+}
+
+func (b *Bridge) CreateConversation(ctx context.Context, peerDeviceID string, name string) (app.ConversationSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.ConversationSnapshot{}, err
+	}
+	return service.CreateConversation(ctx, peerDeviceID, name)
+}
+
+func (b *Bridge) SetConversationName(ctx context.Context, conversationID string, name string) (app.ConversationSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.ConversationSnapshot{}, err
+	}
+	return service.SetConversationName(ctx, conversationID, name)
+}
+
+func (b *Bridge) SendText(ctx context.Context, conversationID string, body string) (app.MessageSnapshot, error) {
 	service, err := b.service()
 	if err != nil {
 		return app.MessageSnapshot{}, err
 	}
-	return service.SendTextMessage(ctx, peerDeviceID, body)
+	return service.SendTextMessage(ctx, conversationID, body)
 }
 
-func (b *Bridge) SendFile(ctx context.Context, peerDeviceID string) (app.TransferSnapshot, error) {
+func (b *Bridge) SendFile(ctx context.Context, conversationID string) (app.TransferSnapshot, error) {
 	path, err := b.openFilePath(ctx)
 	if err != nil {
 		return app.TransferSnapshot{}, err
 	}
-	return b.SendFilePath(ctx, peerDeviceID, path)
+	return b.SendFilePath(ctx, conversationID, path)
 }
 
-func (b *Bridge) SendFilePath(ctx context.Context, peerDeviceID string, path string) (app.TransferSnapshot, error) {
+func (b *Bridge) SendFilePath(ctx context.Context, conversationID string, path string) (app.TransferSnapshot, error) {
 	if strings.TrimSpace(path) == "" {
 		return app.TransferSnapshot{}, localfile.ErrPickerCancelled
 	}
@@ -114,7 +165,7 @@ func (b *Bridge) SendFilePath(ctx context.Context, peerDeviceID string, path str
 	if err != nil {
 		return app.TransferSnapshot{}, err
 	}
-	return service.SendFile(ctx, peerDeviceID, info.Name(), info.Size(), file)
+	return service.SendFile(ctx, conversationID, info.Name(), info.Size(), file)
 }
 
 func (b *Bridge) PickLocalFile(ctx context.Context) (app.LocalFileSnapshot, error) {
@@ -130,12 +181,12 @@ func (b *Bridge) PickLocalFile(ctx context.Context) (app.LocalFileSnapshot, erro
 	return service.RegisterLocalFile(ctx, path)
 }
 
-func (b *Bridge) SendAcceleratedFile(ctx context.Context, peerDeviceID string, localFileID string) (app.TransferSnapshot, error) {
+func (b *Bridge) SendAcceleratedFile(ctx context.Context, conversationID string, localFileID string) (app.TransferSnapshot, error) {
 	service, err := b.service()
 	if err != nil {
 		return app.TransferSnapshot{}, err
 	}
-	return service.SendAcceleratedFile(ctx, peerDeviceID, localFileID)
+	return service.SendAcceleratedFile(ctx, conversationID, localFileID)
 }
 
 func (b *Bridge) RemoveMessage(ctx context.Context, messageID string) error {
@@ -146,12 +197,92 @@ func (b *Bridge) RemoveMessage(ctx context.Context, messageID string) error {
 	return service.RemoveMessage(ctx, messageID)
 }
 
+func (b *Bridge) RemoveMessages(ctx context.Context, conversationID string, messageIDs []string) (app.ConversationSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.ConversationSnapshot{}, err
+	}
+	return service.RemoveMessages(ctx, conversationID, messageIDs)
+}
+
 func (b *Bridge) ListMessageHistory(ctx context.Context, conversationID string, beforeCursor string) (app.MessageHistoryPageSnapshot, error) {
 	service, err := b.service()
 	if err != nil {
 		return app.MessageHistoryPageSnapshot{}, err
 	}
 	return service.ListMessageHistory(ctx, conversationID, beforeCursor)
+}
+
+func (b *Bridge) ListMessageHistoryEndingAt(ctx context.Context, conversationID string, endingAtCursor string) (app.MessageHistoryPageSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.MessageHistoryPageSnapshot{}, err
+	}
+	return service.ListMessageHistoryEndingAt(ctx, conversationID, endingAtCursor)
+}
+
+func (b *Bridge) SearchMessages(ctx context.Context, conversationID string, query string) (app.MessageSearchPageSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.MessageSearchPageSnapshot{}, err
+	}
+	return service.SearchMessages(ctx, conversationID, query)
+}
+
+func (b *Bridge) DeletePeer(ctx context.Context, deviceID string) error {
+	service, err := b.service()
+	if err != nil {
+		return err
+	}
+	return service.DeletePeer(ctx, deviceID)
+}
+
+func (b *Bridge) DeleteConversation(ctx context.Context, conversationID string) error {
+	service, err := b.service()
+	if err != nil {
+		return err
+	}
+	return service.DeleteConversation(ctx, conversationID)
+}
+
+func (b *Bridge) SetPeerRemark(ctx context.Context, deviceID string, remarkName string) (app.PeerSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.PeerSnapshot{}, err
+	}
+	return service.SetPeerRemark(ctx, deviceID, remarkName)
+}
+
+func (b *Bridge) SetPeerPinned(ctx context.Context, deviceID string, pinned bool) (app.PeerSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.PeerSnapshot{}, err
+	}
+	return service.SetPeerPinned(ctx, deviceID, pinned)
+}
+
+func (b *Bridge) MarkConversationRead(ctx context.Context, conversationID string) (app.ConversationSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.ConversationSnapshot{}, err
+	}
+	return service.MarkConversationRead(ctx, conversationID)
+}
+
+func (b *Bridge) GetSettings() (app.SettingsSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.SettingsSnapshot{}, err
+	}
+	return service.GetSettings()
+}
+
+func (b *Bridge) UpdateSettings(settings app.SettingsSnapshot) (app.SettingsSnapshot, error) {
+	service, err := b.service()
+	if err != nil {
+		return app.SettingsSnapshot{}, err
+	}
+	return service.UpdateSettings(settings)
 }
 
 func (b *Bridge) service() (RuntimeCommands, error) {

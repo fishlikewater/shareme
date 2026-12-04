@@ -5,16 +5,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"shareme/backend/internal/config"
+	"shareme/backend/internal/device"
 	"shareme/backend/internal/discovery"
 	"shareme/backend/internal/domain"
 	"shareme/backend/internal/protocol"
@@ -55,7 +58,7 @@ func TestBootstrapBuildsSnapshotFromStoreAndDiscovery(t *testing.T) {
 	now := time.Now().UTC()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-1",
 			DeviceName:      "会议室电脑",
 			AgentTCPPort:    19090,
@@ -172,7 +175,7 @@ func TestBootstrapKeepsDiscoveryPendingWhenOnlyTrustedPeerExists(t *testing.T) {
 	}
 }
 
-func TestBootstrapReturnsRecentTenMessagesWithHistoryCursor(t *testing.T) {
+func TestBootstrapReturnsRecentTwentyMessagesWithHistoryCursor(t *testing.T) {
 	db, err := openAppTestStore(t)
 	if err != nil {
 		t.Fatalf("unexpected store error: %v", err)
@@ -203,7 +206,7 @@ func TestBootstrapReturnsRecentTenMessagesWithHistoryCursor(t *testing.T) {
 		t.Fatalf("ensure conversation: %v", err)
 	}
 	base := time.Date(2026, 4, 17, 8, 10, 0, 0, time.UTC)
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 25; i++ {
 		if err := db.SaveMessage(domain.Message{
 			MessageID:      fmt.Sprintf("msg-%02d", i),
 			ConversationID: conversation.ConversationID,
@@ -238,10 +241,10 @@ func TestBootstrapReturnsRecentTenMessagesWithHistoryCursor(t *testing.T) {
 	if conversationSnapshot.NextCursor == "" {
 		t.Fatalf("expected conversation snapshot to expose next cursor")
 	}
-	if len(snapshot.Messages) != 10 {
-		t.Fatalf("expected bootstrap to keep only recent 10 messages, got %d", len(snapshot.Messages))
+	if len(snapshot.Messages) != 20 {
+		t.Fatalf("expected bootstrap to keep only recent 20 messages, got %d", len(snapshot.Messages))
 	}
-	if snapshot.Messages[0].MessageID != "msg-02" || snapshot.Messages[9].MessageID != "msg-11" {
+	if snapshot.Messages[0].MessageID != "msg-05" || snapshot.Messages[19].MessageID != "msg-24" {
 		t.Fatalf("unexpected bootstrap message window: %#v", snapshot.Messages)
 	}
 }
@@ -277,7 +280,7 @@ func TestListMessageHistoryReturnsOlderMessagesForConversation(t *testing.T) {
 		t.Fatalf("ensure conversation: %v", err)
 	}
 	base := time.Date(2026, 4, 17, 8, 20, 0, 0, time.UTC)
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 25; i++ {
 		if err := db.SaveMessage(domain.Message{
 			MessageID:      fmt.Sprintf("msg-%02d", i),
 			ConversationID: conversation.ConversationID,
@@ -315,8 +318,600 @@ func TestListMessageHistoryReturnsOlderMessagesForConversation(t *testing.T) {
 	if page.NextCursor != "" {
 		t.Fatalf("expected empty next cursor when history exhausted, got %q", page.NextCursor)
 	}
-	if len(page.Messages) != 2 || page.Messages[0].MessageID != "msg-00" || page.Messages[1].MessageID != "msg-01" {
+	if len(page.Messages) != 5 || page.Messages[0].MessageID != "msg-00" || page.Messages[4].MessageID != "msg-04" {
 		t.Fatalf("unexpected history page: %#v", page.Messages)
+	}
+	for _, message := range page.Messages {
+		if message.PeerDeviceID != "peer-1" {
+			t.Fatalf("expected history page to carry peer device id, got %#v", message)
+		}
+	}
+}
+
+func TestBootstrapReportsUnreadAndPeerManagementFields(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-1",
+		DeviceName:        "meeting-room",
+		PinnedFingerprint: "fingerprint-a",
+		RemarkName:        "老板",
+		Pinned:            true,
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 5, 1, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+
+	conversation, err := db.EnsureConversation("peer-1")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	base := time.Date(2026, 5, 1, 8, 10, 0, 0, time.UTC)
+	for _, message := range []domain.Message{
+		{MessageID: "msg-in-1", ConversationID: conversation.ConversationID, Direction: "incoming", Kind: "text", Body: "one", Status: "sent", CreatedAt: base},
+		{MessageID: "msg-out-1", ConversationID: conversation.ConversationID, Direction: "outgoing", Kind: "text", Body: "two", Status: "sent", CreatedAt: base.Add(time.Second)},
+	} {
+		if err := db.SaveMessage(message); err != nil {
+			t.Fatalf("save message %s: %v", message.MessageID, err)
+		}
+	}
+	readAt, err := db.MarkConversationRead(conversation.ConversationID)
+	if err != nil {
+		t.Fatalf("mark conversation read: %v", err)
+	}
+	if err := db.SaveMessage(domain.Message{
+		MessageID:      "msg-in-2",
+		ConversationID: conversation.ConversationID,
+		Direction:      "incoming",
+		Kind:           "text",
+		Body:           "three",
+		Status:         "sent",
+		CreatedAt:      base.Add(2 * time.Second),
+	}); err != nil {
+		t.Fatalf("save unread message: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+	snapshot, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap() error = %v", err)
+	}
+
+	if len(snapshot.Peers) != 1 {
+		t.Fatalf("expected one peer, got %#v", snapshot.Peers)
+	}
+	peer := snapshot.Peers[0]
+	if !peer.Pinned || peer.RemarkName != "老板" || peer.DeviceName != "老板" {
+		t.Fatalf("expected pinned peer with remark overriding display name, got %#v", peer)
+	}
+
+	if len(snapshot.Conversations) != 1 {
+		t.Fatalf("expected one conversation, got %#v", snapshot.Conversations)
+	}
+	conversationSnapshot := snapshot.Conversations[0]
+	if conversationSnapshot.UnreadCount != 1 {
+		t.Fatalf("expected one unread incoming message, got %#v", conversationSnapshot)
+	}
+	if conversationSnapshot.LastReadAt != readAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("expected lastReadAt %q, got %#v", readAt.UTC().Format(time.RFC3339Nano), conversationSnapshot)
+	}
+}
+
+func TestMarkConversationReadClearsUnreadAndPublishesConversationUpdated(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 2, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-1",
+		DeviceName:        "meeting-room",
+		PinnedFingerprint: "fingerprint-a",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 5, 2, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+	conversation, err := db.EnsureConversation("peer-1")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	base := time.Date(2026, 5, 2, 8, 10, 0, 0, time.UTC)
+	for index := 0; index < 2; index++ {
+		if err := db.SaveMessage(domain.Message{
+			MessageID:      fmt.Sprintf("msg-read-%d", index),
+			ConversationID: conversation.ConversationID,
+			Direction:      "incoming",
+			Kind:           "text",
+			Body:           fmt.Sprintf("body-%d", index),
+			Status:         "sent",
+			CreatedAt:      base.Add(time.Duration(index) * time.Second),
+		}); err != nil {
+			t.Fatalf("save message %d: %v", index, err)
+		}
+	}
+
+	publisher := &capturingEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	snapshot, err := svc.MarkConversationRead(context.Background(), conversation.ConversationID)
+	if err != nil {
+		t.Fatalf("MarkConversationRead() error = %v", err)
+	}
+	if snapshot.ConversationID != conversation.ConversationID || snapshot.UnreadCount != 0 {
+		t.Fatalf("expected zero unread conversation snapshot, got %#v", snapshot)
+	}
+	if snapshot.LastReadAt != base.Add(time.Second).UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("expected lastReadAt at newest message time, got %#v", snapshot)
+	}
+
+	if publisher.CountKind("conversation.updated") != 1 {
+		t.Fatalf("expected one conversation.updated event, got %d", publisher.CountKind("conversation.updated"))
+	}
+	var updatedPayload ConversationSnapshot
+	for _, event := range publisher.events {
+		if event.kind == "conversation.updated" {
+			updated, ok := event.payload.(ConversationSnapshot)
+			if !ok {
+				t.Fatalf("unexpected conversation.updated payload type: %#v", event.payload)
+			}
+			updatedPayload = updated
+		}
+	}
+	if updatedPayload.ConversationID != conversation.ConversationID || updatedPayload.UnreadCount != 0 {
+		t.Fatalf("expected event payload to carry the updated snapshot, got %#v", updatedPayload)
+	}
+
+	if _, err := svc.MarkConversationRead(context.Background(), "conv-missing"); err == nil {
+		t.Fatal("expected marking an unknown conversation read to fail")
+	}
+}
+
+func TestDeletePeerCascadesAndPublishesRemovalEvents(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 3, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	for _, deviceID := range []string{"peer-a", "peer-b"} {
+		if err := db.UpsertTrustedPeer(domain.Peer{
+			DeviceID:          deviceID,
+			DeviceName:        deviceID,
+			PinnedFingerprint: "fingerprint-" + deviceID,
+			Trusted:           true,
+			UpdatedAt:         time.Date(2026, 5, 3, 8, 1, 0, 0, time.UTC),
+		}); err != nil {
+			t.Fatalf("save peer %s: %v", deviceID, err)
+		}
+	}
+	base := time.Date(2026, 5, 3, 8, 10, 0, 0, time.UTC)
+	conversationIDs := make(map[string]string, 2)
+	for index, deviceID := range []string{"peer-a", "peer-b"} {
+		conversation, err := db.EnsureConversation(deviceID)
+		if err != nil {
+			t.Fatalf("ensure conversation %s: %v", deviceID, err)
+		}
+		conversationIDs[deviceID] = conversation.ConversationID
+		if err := db.SaveMessage(domain.Message{
+			MessageID:      "msg-" + deviceID,
+			ConversationID: conversation.ConversationID,
+			Direction:      "outgoing",
+			Kind:           "text",
+			Body:           deviceID,
+			Status:         "sent",
+			CreatedAt:      base.Add(time.Duration(index) * time.Second),
+		}); err != nil {
+			t.Fatalf("save message %s: %v", deviceID, err)
+		}
+	}
+
+	publisher := &capturingEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	if err := svc.DeletePeer(context.Background(), "peer-a"); err != nil {
+		t.Fatalf("DeletePeer() error = %v", err)
+	}
+
+	snapshot, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap() error = %v", err)
+	}
+	if len(snapshot.Peers) != 1 || snapshot.Peers[0].DeviceID != "peer-b" {
+		t.Fatalf("expected only peer-b to remain, got %#v", snapshot.Peers)
+	}
+	if len(snapshot.Conversations) != 1 || snapshot.Conversations[0].PeerDeviceID != "peer-b" {
+		t.Fatalf("expected only peer-b conversation to remain, got %#v", snapshot.Conversations)
+	}
+	for _, message := range snapshot.Messages {
+		if message.ConversationID == conversationIDs["peer-a"] {
+			t.Fatalf("expected peer-a messages to be deleted, got %#v", message)
+		}
+	}
+
+	if publisher.CountKind("peer.removed") != 1 {
+		t.Fatalf("expected one peer.removed event, got %d", publisher.CountKind("peer.removed"))
+	}
+	if publisher.CountKind("conversation.removed") != 1 {
+		t.Fatalf("expected one conversation.removed event, got %d", publisher.CountKind("conversation.removed"))
+	}
+	for _, event := range publisher.events {
+		switch payload := event.payload.(type) {
+		case PeerRemovedSnapshot:
+			if event.kind != "peer.removed" || payload.DeviceID != "peer-a" {
+				t.Fatalf("unexpected peer removal event: %#v", event)
+			}
+		case ConversationRemovedSnapshot:
+			if event.kind != "conversation.removed" || payload.ConversationID != conversationIDs["peer-a"] {
+				t.Fatalf("unexpected conversation removal event: %#v", event)
+			}
+		}
+	}
+
+	if err := svc.DeletePeer(context.Background(), "peer-missing"); err == nil {
+		t.Fatal("expected deleting an unknown peer to fail")
+	}
+}
+
+func TestDeleteConversationKeepsPeer(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 4, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-1",
+		DeviceName:        "meeting-room",
+		PinnedFingerprint: "fingerprint-a",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 5, 4, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+	conversation, err := db.EnsureConversation("peer-1")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	if err := db.SaveMessage(domain.Message{
+		MessageID:      "msg-1",
+		ConversationID: conversation.ConversationID,
+		Direction:      "incoming",
+		Kind:           "text",
+		Body:           "hello",
+		Status:         "sent",
+		CreatedAt:      time.Date(2026, 5, 4, 8, 10, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save message: %v", err)
+	}
+
+	publisher := &capturingEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	if err := svc.DeleteConversation(context.Background(), conversation.ConversationID); err != nil {
+		t.Fatalf("DeleteConversation() error = %v", err)
+	}
+
+	snapshot, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap() error = %v", err)
+	}
+	if len(snapshot.Conversations) != 0 {
+		t.Fatalf("expected conversations to be deleted, got %#v", snapshot.Conversations)
+	}
+	if len(snapshot.Messages) != 0 {
+		t.Fatalf("expected messages to be deleted, got %#v", snapshot.Messages)
+	}
+	if len(snapshot.Peers) != 1 || snapshot.Peers[0].DeviceID != "peer-1" || !snapshot.Peers[0].Trusted {
+		t.Fatalf("expected conversation deletion to keep the trusted peer, got %#v", snapshot.Peers)
+	}
+
+	if publisher.CountKind("conversation.removed") != 1 {
+		t.Fatalf("expected one conversation.removed event, got %d", publisher.CountKind("conversation.removed"))
+	}
+
+	if err := svc.DeleteConversation(context.Background(), "conv-missing"); err == nil {
+		t.Fatal("expected deleting an unknown conversation to fail")
+	}
+}
+
+func TestSetPeerRemarkOverridesDisplayName(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 5, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-1",
+		DeviceName:        "meeting-room",
+		PinnedFingerprint: "fingerprint-a",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 5, 5, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+
+	publisher := &capturingEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	snapshot, err := svc.SetPeerRemark(context.Background(), "peer-1", "  老板  ")
+	if err != nil {
+		t.Fatalf("SetPeerRemark() error = %v", err)
+	}
+	if snapshot.RemarkName != "老板" || snapshot.DeviceName != "老板" {
+		t.Fatalf("expected trimmed remark to override display name, got %#v", snapshot)
+	}
+	if publisher.CountKind("peer.updated") != 1 {
+		t.Fatalf("expected one peer.updated event, got %d", publisher.CountKind("peer.updated"))
+	}
+
+	bootstrap, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap() error = %v", err)
+	}
+	if len(bootstrap.Peers) != 1 || bootstrap.Peers[0].DeviceName != "老板" {
+		t.Fatalf("expected bootstrap to expose remark display name, got %#v", bootstrap.Peers)
+	}
+
+	cleared, err := svc.SetPeerRemark(context.Background(), "peer-1", "   ")
+	if err != nil {
+		t.Fatalf("clear remark: %v", err)
+	}
+	if cleared.RemarkName != "" || cleared.DeviceName != "meeting-room" {
+		t.Fatalf("expected clearing remark to restore device name, got %#v", cleared)
+	}
+
+	if _, err := svc.SetPeerRemark(context.Background(), "peer-1", strings.Repeat("长", maxPeerRemarkLength+1)); err == nil {
+		t.Fatal("expected overlong remark to fail")
+	}
+	if _, err := svc.SetPeerRemark(context.Background(), "peer-missing", "x"); err == nil {
+		t.Fatal("expected renaming an unknown peer to fail")
+	}
+}
+
+func TestSetPeerPinnedSurfacesPinState(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 6, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	for _, peer := range []domain.Peer{
+		{DeviceID: "peer-alpha", DeviceName: "alpha", PinnedFingerprint: "fingerprint-alpha", Trusted: true, UpdatedAt: time.Date(2026, 5, 6, 8, 1, 0, 0, time.UTC)},
+		{DeviceID: "peer-beta", DeviceName: "beta", PinnedFingerprint: "fingerprint-beta", Trusted: true, UpdatedAt: time.Date(2026, 5, 6, 8, 1, 0, 0, time.UTC)},
+	} {
+		if err := db.UpsertTrustedPeer(peer); err != nil {
+			t.Fatalf("save peer %s: %v", peer.DeviceID, err)
+		}
+	}
+
+	publisher := &capturingEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	pinned, err := svc.SetPeerPinned(context.Background(), "peer-beta", true)
+	if err != nil {
+		t.Fatalf("SetPeerPinned() error = %v", err)
+	}
+	if pinned.DeviceID != "peer-beta" || !pinned.Pinned {
+		t.Fatalf("expected pinned peer snapshot, got %#v", pinned)
+	}
+	if publisher.CountKind("peer.updated") != 1 {
+		t.Fatalf("expected one peer.updated event, got %d", publisher.CountKind("peer.updated"))
+	}
+
+	bootstrap, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap() error = %v", err)
+	}
+	pinnedPeers := 0
+	for _, peer := range bootstrap.Peers {
+		if peer.DeviceID == "peer-beta" && peer.Pinned {
+			pinnedPeers++
+		}
+	}
+	if pinnedPeers != 1 {
+		t.Fatalf("expected bootstrap to expose pinned peer, got %#v", bootstrap.Peers)
+	}
+
+	unpinned, err := svc.SetPeerPinned(context.Background(), "peer-beta", false)
+	if err != nil {
+		t.Fatalf("unpin peer: %v", err)
+	}
+	if unpinned.Pinned {
+		t.Fatalf("expected unpinned peer snapshot, got %#v", unpinned)
+	}
+
+	if _, err := svc.SetPeerPinned(context.Background(), "peer-missing", true); err == nil {
+		t.Fatal("expected pinning an unknown peer to fail")
+	}
+}
+
+func TestSearchMessagesCursorsJumpToHit(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 5, 7, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-1",
+		DeviceName:        "meeting-room",
+		PinnedFingerprint: "fingerprint-a",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 5, 7, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+	conversation, err := db.EnsureConversation("peer-1")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	base := time.Date(2026, 5, 7, 8, 10, 0, 0, time.UTC)
+	for index := 0; index < 12; index++ {
+		if err := db.SaveMessage(domain.Message{
+			MessageID:      fmt.Sprintf("msg-%02d", index),
+			ConversationID: conversation.ConversationID,
+			Direction:      "incoming",
+			Kind:           "text",
+			Body:           fmt.Sprintf("body-%02d", index),
+			Status:         "sent",
+			CreatedAt:      base.Add(time.Duration(index) * time.Second),
+		}); err != nil {
+			t.Fatalf("save message %d: %v", index, err)
+		}
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+
+	search, err := svc.SearchMessages(context.Background(), conversation.ConversationID, "body-05")
+	if err != nil {
+		t.Fatalf("SearchMessages() error = %v", err)
+	}
+	if len(search.Hits) != 1 {
+		t.Fatalf("expected one hit, got %#v", search.Hits)
+	}
+	hit := search.Hits[0]
+	if hit.Message.MessageID != "msg-05" || hit.Cursor == "" {
+		t.Fatalf("expected hit message with jump cursor, got %#v", hit)
+	}
+
+	page, err := svc.ListMessageHistoryEndingAt(context.Background(), conversation.ConversationID, hit.Cursor)
+	if err != nil {
+		t.Fatalf("ListMessageHistoryEndingAt() error = %v", err)
+	}
+	if page.ConversationID != conversation.ConversationID {
+		t.Fatalf("unexpected conversation id: %#v", page)
+	}
+	if len(page.Messages) == 0 || page.Messages[len(page.Messages)-1].MessageID != "msg-05" {
+		t.Fatalf("expected page to end at the hit message, got %#v", page.Messages)
+	}
+	if len(page.Messages) != 6 {
+		t.Fatalf("expected messages 00-05 to end at the hit, got %d", len(page.Messages))
+	}
+	if page.HasMore {
+		t.Fatalf("expected history ending at msg-05 to exhaust older messages")
+	}
+
+	empty, err := svc.SearchMessages(context.Background(), conversation.ConversationID, "   ")
+	if err == nil {
+		t.Fatalf("expected blank query to fail, got %#v", empty)
+	}
+	absent, err := svc.SearchMessages(context.Background(), conversation.ConversationID, "absent")
+	if err != nil {
+		t.Fatalf("search absent text: %v", err)
+	}
+	if len(absent.Hits) != 0 {
+		t.Fatalf("expected no hits for absent text, got %#v", absent.Hits)
 	}
 }
 
@@ -340,7 +935,7 @@ func TestStartAndConfirmPairingPersistsTrustedPeer(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-1",
 			DeviceName:      "meeting-room",
 			AgentTCPPort:    19090,
@@ -596,7 +1191,7 @@ func TestSendTextMessagePersistsConversationAndMessage(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-4",
 			DeviceName:      "peer-four",
 			AgentTCPPort:    19090,
@@ -622,7 +1217,7 @@ func TestSendTextMessagePersistsConversationAndMessage(t *testing.T) {
 		Events:    publisher,
 	})
 
-	message, err := svc.SendTextMessage(context.Background(), "peer-4", "hello")
+	message, err := svc.SendTextMessage(context.Background(), conversationIDForPeer(t, db, "peer-4"), "hello")
 	if err != nil {
 		t.Fatalf("unexpected send text error: %v", err)
 	}
@@ -736,7 +1331,7 @@ func TestAcceptIncomingTextMessageMarksPeerReachableAgain(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-5",
 		DeviceName:      "peer-five",
 		AgentTCPPort:    19090,
@@ -822,7 +1417,7 @@ func TestAcceptIncomingTextMessageLearnsDirectEndpointForReply(t *testing.T) {
 		t.Fatalf("unexpected accept text error: %v", err)
 	}
 
-	if _, err := svc.SendTextMessage(context.Background(), "peer-5", "reply"); err != nil {
+	if _, err := svc.SendTextMessage(context.Background(), conversationIDForPeer(t, db, "peer-5"), "reply"); err != nil {
 		t.Fatalf("unexpected send text error: %v", err)
 	}
 	if transport.textPeer.LastKnownAddr != "192.168.1.8:19090" {
@@ -858,7 +1453,7 @@ func TestAcceptIncomingTextMessageFailureStillRecoversPeerReachability(t *testin
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-text-fail",
 		DeviceName:      "peer-text-fail",
 		AgentTCPPort:    19090,
@@ -933,7 +1528,7 @@ func TestHeartbeatMarksTrustedPeerReachableWithoutUserTraffic(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1010,7 +1605,7 @@ func TestHeartbeatRecoveryPublishesPeerUpdatedWhenAnnouncementExpired(t *testing
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-heartbeat-event",
 		DeviceName:      "peer-heartbeat-event",
 		AgentTCPPort:    19090,
@@ -1071,7 +1666,7 @@ func TestHeartbeatFailureThresholdMarksPeerUnreachable(t *testing.T) {
 	registry := discovery.NewRegistry()
 	now := time.Now().UTC()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-7",
 		DeviceName:      "peer-seven",
 		AgentTCPPort:    19090,
@@ -1144,7 +1739,7 @@ func TestHeartbeatFailureStateSurvivesFreshBroadcastUntilDirectRecovery(t *testi
 	registry := discovery.NewRegistry()
 	now := time.Now().UTC()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-8",
 		DeviceName:      "peer-eight",
 		AgentTCPPort:    19090,
@@ -1177,7 +1772,7 @@ func TestHeartbeatFailureStateSurvivesFreshBroadcastUntilDirectRecovery(t *testi
 	cancel()
 
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-8",
 		DeviceName:      "peer-eight",
 		AgentTCPPort:    19090,
@@ -1221,7 +1816,7 @@ func TestDirectRecoveryResetsHeartbeatFailureCount(t *testing.T) {
 	registry := discovery.NewRegistry()
 	now := time.Now().UTC()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-9",
 		DeviceName:      "peer-nine",
 		AgentTCPPort:    19090,
@@ -1341,7 +1936,7 @@ func TestSendFilePersistsTransferAndMarksDone(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-6",
 			DeviceName:      "peer-six",
 			AgentTCPPort:    19090,
@@ -1365,7 +1960,7 @@ func TestSendFilePersistsTransferAndMarksDone(t *testing.T) {
 		Transport: transport,
 	})
 
-	transfer, err := svc.SendFile(context.Background(), "peer-6", "hello.txt", int64(len("hello")), bytes.NewReader([]byte("hello")))
+	transfer, err := svc.SendFile(context.Background(), conversationIDForPeer(t, db, "peer-6"), "hello.txt", int64(len("hello")), bytes.NewReader([]byte("hello")))
 	if err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -1413,7 +2008,7 @@ func TestSendFilePublishesActiveTransferSnapshot(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1438,7 +2033,7 @@ func TestSendFilePublishesActiveTransferSnapshot(t *testing.T) {
 
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-6",
+		conversationIDForPeer(t, db, "peer-6"),
 		"hello.txt",
 		32,
 		bytes.NewReader(bytes.Repeat([]byte("a"), 32)),
@@ -1482,7 +2077,7 @@ func TestSendFileThrottlesIntermediateTransferSnapshots(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1505,7 +2100,7 @@ func TestSendFileThrottlesIntermediateTransferSnapshots(t *testing.T) {
 
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-6",
+		conversationIDForPeer(t, db, "peer-6"),
 		"hello.txt",
 		128<<10,
 		bytes.NewReader(make([]byte, 128<<10)),
@@ -1566,7 +2161,7 @@ func TestSendFilePublishesMeaningfulIntermediateTelemetryUnderThrottle(t *testin
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1589,7 +2184,7 @@ func TestSendFilePublishesMeaningfulIntermediateTelemetryUnderThrottle(t *testin
 
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-6",
+		conversationIDForPeer(t, db, "peer-6"),
 		"hello.txt",
 		32,
 		&delayedChunkReader{
@@ -1648,7 +2243,7 @@ func TestSendFilePersistsOutgoingFileMessageAsSent(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1669,7 +2264,7 @@ func TestSendFilePersistsOutgoingFileMessageAsSent(t *testing.T) {
 
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-6",
+		conversationIDForPeer(t, db, "peer-6"),
 		"deliver.txt",
 		int64(len("hello")),
 		bytes.NewReader([]byte("hello")),
@@ -1718,7 +2313,7 @@ func TestSendFileClearsActiveTelemetryWhenOutcomePersistFails(t *testing.T) {
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-6",
 		DeviceName:      "peer-six",
 		AgentTCPPort:    19090,
@@ -1743,7 +2338,7 @@ func TestSendFileClearsActiveTelemetryWhenOutcomePersistFails(t *testing.T) {
 
 	transferSnapshot, err := svc.SendFile(
 		context.Background(),
-		"peer-6",
+		conversationIDForPeer(t, db, "peer-6"),
 		"deliver.txt",
 		int64(len("hello")),
 		bytes.NewReader([]byte("hello")),
@@ -1810,7 +2405,7 @@ func TestSendFileUsesMultipartSessionForLargeFiles(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-large",
 			DeviceName:      "peer-large",
 			AgentTCPPort:    19090,
@@ -1844,7 +2439,7 @@ func TestSendFileUsesMultipartSessionForLargeFiles(t *testing.T) {
 	fileSize := int64(multipartThreshold + 1)
 	transferSnapshot, err := svc.SendFile(
 		context.Background(),
-		"peer-large",
+		conversationIDForPeer(t, db, "peer-large"),
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
@@ -1897,7 +2492,7 @@ func TestSendFileMultipartFailureStateMarksMessageFailed(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-large-fail",
 			DeviceName:      "peer-large-fail",
 			AgentTCPPort:    19090,
@@ -1930,7 +2525,7 @@ func TestSendFileMultipartFailureStateMarksMessageFailed(t *testing.T) {
 	fileSize := int64(multipartThreshold + 1)
 	transferSnapshot, err := svc.SendFile(
 		context.Background(),
-		"peer-large-fail",
+		conversationIDForPeer(t, db, "peer-large-fail"),
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
@@ -1993,7 +2588,7 @@ func TestMultipartTransferPublishesSingleAggregatedTransferSnapshot(t *testing.T
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-large",
 			DeviceName:      "peer-large",
 			AgentTCPPort:    19090,
@@ -2028,7 +2623,7 @@ func TestMultipartTransferPublishesSingleAggregatedTransferSnapshot(t *testing.T
 	fileSize := int64(multipartThreshold + 1)
 	snapshot, err := svc.SendFile(
 		context.Background(),
-		"peer-large",
+		conversationIDForPeer(t, db, "peer-large"),
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
@@ -2086,7 +2681,7 @@ func TestMultipartTransferTerminalEventIsAlwaysPublished(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-large",
 			DeviceName:      "peer-large",
 			AgentTCPPort:    19090,
@@ -2121,7 +2716,7 @@ func TestMultipartTransferTerminalEventIsAlwaysPublished(t *testing.T) {
 	fileSize := int64(multipartThreshold + 1)
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-large",
+		conversationIDForPeer(t, db, "peer-large"),
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
@@ -2164,7 +2759,7 @@ func TestSendFileMultipartUsesSuggestedParallelism(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-wide",
 			DeviceName:      "peer-wide",
 			AgentTCPPort:    19090,
@@ -2198,7 +2793,7 @@ func TestSendFileMultipartUsesSuggestedParallelism(t *testing.T) {
 	fileSize := int64(12 * 8 << 20)
 	if _, err := svc.SendFile(
 		context.Background(),
-		"peer-wide",
+		conversationIDForPeer(t, db, "peer-wide"),
 		"large.bin",
 		fileSize,
 		bytes.NewReader(make([]byte, int(fileSize))),
@@ -2568,7 +3163,7 @@ func TestAcceptIncomingTransferPartFailureRecoversPeerReachability(t *testing.T)
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-part-fail",
 		DeviceName:      "peer-part-fail",
 		AgentTCPPort:    19090,
@@ -2745,7 +3340,7 @@ func TestIncomingMultipartTransferSkipsRedundantPeerUpdatedEvents(t *testing.T) 
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-10",
 		DeviceName:      "peer-ten",
 		AgentTCPPort:    19090,
@@ -3401,7 +3996,7 @@ func TestAcceptIncomingFileTransferFailureRecoversPeerReachability(t *testing.T)
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-7",
 		DeviceName:      "peer-seven",
 		AgentTCPPort:    19090,
@@ -3473,7 +4068,7 @@ func TestAcceptIncomingFileTransferSetupFailureStillRecoversPeerReachability(t *
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-file-setup-fail",
 		DeviceName:      "peer-file-setup-fail",
 		AgentTCPPort:    19090,
@@ -3550,7 +4145,7 @@ func TestSendTextMessageMarksPeerUnreachableWhenTransportFails(t *testing.T) {
 	registry := discovery.NewRegistry()
 	registry.Upsert(
 		discovery.Announcement{
-			ProtocolVersion: "1",
+			ProtocolVersion: "2",
 			DeviceID:        "peer-8",
 			DeviceName:      "peer-eight",
 			AgentTCPPort:    19090,
@@ -3570,7 +4165,7 @@ func TestSendTextMessageMarksPeerUnreachableWhenTransportFails(t *testing.T) {
 		Transport: transport,
 	})
 
-	if _, err := svc.SendTextMessage(context.Background(), "peer-8", "hello"); err == nil {
+	if _, err := svc.SendTextMessage(context.Background(), conversationIDForPeer(t, db, "peer-8"), "hello"); err == nil {
 		t.Fatal("expected send text error")
 	}
 
@@ -3806,7 +4401,7 @@ func TestStartIncomingTransferSessionFailureStillRecoversPeerReachability(t *tes
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-session-setup-fail",
 		DeviceName:      "peer-session-setup-fail",
 		AgentTCPPort:    19090,
@@ -3885,7 +4480,7 @@ func TestStartIncomingTransferSessionValidationFailureStillRecoversPeerReachabil
 
 	registry := discovery.NewRegistry()
 	registry.Upsert(discovery.Announcement{
-		ProtocolVersion: "1",
+		ProtocolVersion: "2",
 		DeviceID:        "peer-session-validate-fail",
 		DeviceName:      "peer-session-validate-fail",
 		AgentTCPPort:    19090,
@@ -3988,6 +4583,8 @@ func TestAuthorizeTransferSessionCompleteRejectsFingerprintMismatchForTrustedPee
 
 type fakePeerTransport struct {
 	startResponse                     protocol.PairingStartResponse
+	startCalls                        int
+	onStart                           func()
 	confirmResponse                   protocol.PairingConfirmResponse
 	ackResponse                       protocol.AckResponse
 	fileResponse                      protocol.FileTransferResponse
@@ -3995,8 +4592,12 @@ type fakePeerTransport struct {
 	sessionStartResponse              protocol.TransferSessionStartResponse
 	sessionCompleteResponse           protocol.TransferSessionCompleteResponse
 	confirmPeer                       discovery.PeerRecord
+	confirmRequest                    protocol.PairingConfirmRequest
 	textPeer                          discovery.PeerRecord
 	filePeer                          discovery.PeerRecord
+	identityResponse                  protocol.IdentityResponse
+	identityErr                       error
+	identityAddr                      string
 	sendTextErr                       error
 	heartbeatPeer                     discovery.PeerRecord
 	sendHeartbeatErr                  error
@@ -4017,16 +4618,26 @@ func (f *fakePeerTransport) StartPairing(
 	_ discovery.PeerRecord,
 	_ protocol.PairingStartRequest,
 ) (protocol.PairingStartResponse, error) {
+	f.startCalls++
+	if f.onStart != nil {
+		f.onStart()
+	}
 	return f.startResponse, nil
 }
 
 func (f *fakePeerTransport) ConfirmPairing(
 	_ context.Context,
 	peer discovery.PeerRecord,
-	_ protocol.PairingConfirmRequest,
+	request protocol.PairingConfirmRequest,
 ) (protocol.PairingConfirmResponse, error) {
 	f.confirmPeer = peer
+	f.confirmRequest = request
 	return f.confirmResponse, nil
+}
+
+func (f *fakePeerTransport) ProbeIdentity(_ context.Context, addr string) (protocol.IdentityResponse, error) {
+	f.identityAddr = addr
+	return f.identityResponse, f.identityErr
 }
 
 func (f *fakePeerTransport) SendTextMessage(
@@ -4321,6 +4932,10 @@ func (s *slowPeerTransport) ConfirmPairing(
 	return protocol.PairingConfirmResponse{}, nil
 }
 
+func (s *slowPeerTransport) ProbeIdentity(_ context.Context, _ string) (protocol.IdentityResponse, error) {
+	return protocol.IdentityResponse{}, nil
+}
+
 func (s *slowPeerTransport) SendTextMessage(
 	_ context.Context,
 	_ discovery.PeerRecord,
@@ -4357,16 +4972,32 @@ func (s *slowPeerTransport) SendFile(
 }
 
 type fakeEventPublisher struct {
-	events []string
+	events   []string
+	payloads []publishedEvent
 }
 
-func (f *fakeEventPublisher) Publish(kind string, _ any) {
+type publishedEvent struct {
+	kind    string
+	payload any
+}
+
+func (f *fakeEventPublisher) Publish(kind string, payload any) {
 	f.events = append(f.events, kind)
+	f.payloads = append(f.payloads, publishedEvent{kind: kind, payload: payload})
 }
 
 func openAppTestStore(t *testing.T) (*store.DB, error) {
 	t.Helper()
 	return store.Open(filepath.Join(t.TempDir(), "app.db"))
+}
+
+func conversationIDForPeer(t *testing.T, db *store.DB, peerDeviceID string) string {
+	t.Helper()
+	conversation, err := db.EnsureConversation(peerDeviceID)
+	if err != nil {
+		t.Fatalf("ensure conversation for %s: %v", peerDeviceID, err)
+	}
+	return conversation.ConversationID
 }
 
 func findSingleTempPartPath(t *testing.T, dir string) string {
@@ -4385,4 +5016,993 @@ func findSingleTempPartPath(t *testing.T, dir string) string {
 func appSessionTestSHA256Hex(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestBootstrapMarksIncompatiblePeersAndPrunesStale(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "我的电脑",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("unexpected save local device error: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	now := time.Now().UTC()
+	registry.Upsert(discovery.Announcement{ProtocolVersion: "1", DeviceID: "old-peer", DeviceName: "old", AgentTCPPort: 19090}, "192.168.1.10:19090", now)
+	registry.Upsert(discovery.Announcement{ProtocolVersion: "2", DeviceID: "stale-peer", DeviceName: "stale", AgentTCPPort: 19090}, "192.168.1.11:19090", now.Add(-11*time.Minute))
+
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: session.NewService()})
+	snapshot, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("unexpected bootstrap error: %v", err)
+	}
+	if len(snapshot.Peers) != 1 {
+		t.Fatalf("expected stale peer pruned, got %#v", snapshot.Peers)
+	}
+	peer := snapshot.Peers[0]
+	if peer.DeviceID != "old-peer" || peer.Compatible || peer.Reachable {
+		t.Fatalf("expected incompatible unreachable peer, got %#v", peer)
+	}
+}
+
+func TestAddPeerByAddressRegistersManualPeer(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	transport := &fakePeerTransport{identityResponse: protocol.IdentityResponse{
+		ProtocolVersion: discovery.SupportedProtocolVersion,
+		DeviceID:        "peer-manual",
+		DeviceName:      "manual-pc",
+		AgentTCPPort:    19090,
+	}}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Transport: transport,
+	})
+
+	peer, err := svc.AddPeerByAddress(context.Background(), "192.168.1.30")
+	if err != nil {
+		t.Fatalf("unexpected add peer error: %v", err)
+	}
+	if peer.DeviceID != "peer-manual" || !peer.Compatible || !peer.Reachable || peer.LastKnownAddr != "192.168.1.30:19090" {
+		t.Fatalf("unexpected peer: %#v", peer)
+	}
+	if transport.identityAddr != "192.168.1.30:19090" {
+		t.Fatalf("unexpected probe address: %s", transport.identityAddr)
+	}
+}
+
+func TestAddPeerByAddressRejectsSelfAndVersionMismatch(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	transport := &fakePeerTransport{identityResponse: protocol.IdentityResponse{
+		ProtocolVersion: discovery.SupportedProtocolVersion,
+		DeviceID:        "local-1",
+		DeviceName:      "my-pc",
+		AgentTCPPort:    19090,
+	}}
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: discovery.NewRegistry(), Pairings: session.NewService(), Transport: transport})
+
+	transport.identityErr = errors.New("dial tcp 192.168.1.30:19090: connectex: connection refused")
+	if _, err := svc.AddPeerByAddress(context.Background(), "192.168.1.30:19090"); err == nil || !strings.Contains(err.Error(), "无法连接该地址") {
+		t.Fatalf("expected connection error, got %v", err)
+	}
+	transport.identityErr = nil
+
+	if _, err := svc.AddPeerByAddress(context.Background(), "192.168.1.30:19090"); err == nil {
+		t.Fatal("expected self-add error")
+	}
+
+	transport.identityResponse.DeviceID = "peer-old"
+	transport.identityResponse.ProtocolVersion = "1"
+	if _, err := svc.AddPeerByAddress(context.Background(), "192.168.1.30:19090"); !errors.Is(err, protocol.ErrPeerProtocolMismatch) {
+		t.Fatalf("expected protocol mismatch, got %v", err)
+	}
+}
+
+func TestAcceptIncomingPairingAllowsConfirmation(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-1", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+	transport := &fakePeerTransport{confirmResponse: protocol.PairingConfirmResponse{PairingID: "pair-in", Status: string(session.PairingStatusConfirmed), RemoteConfirmed: true}}
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: session.NewService(), Transport: transport})
+
+	start, err := svc.AcceptIncomingPairing(context.Background(), protocol.PairingStartRequest{
+		PairingID:            "pair-in",
+		InitiatorDeviceID:    "peer-1",
+		InitiatorDeviceName:  "peer",
+		InitiatorFingerprint: "fp-peer",
+		InitiatorNonce:       "nonce-a",
+		AgentTCPPort:         19090,
+	})
+	if err != nil {
+		t.Fatalf("unexpected incoming pairing error: %v", err)
+	}
+
+	if _, err := svc.ConfirmPairing(context.Background(), start.PairingID); err == nil {
+		t.Fatal("expected confirm to require acceptance")
+	}
+	accepted, err := svc.AcceptPairing(context.Background(), start.PairingID)
+	if err != nil {
+		t.Fatalf("unexpected accept error: %v", err)
+	}
+	if !accepted.LocalAccepted || accepted.Initiator {
+		t.Fatalf("unexpected accepted snapshot: %#v", accepted)
+	}
+
+	confirmed, err := svc.ConfirmPairing(context.Background(), start.PairingID)
+	if err != nil {
+		t.Fatalf("unexpected confirm error: %v", err)
+	}
+	if confirmed.Status != string(session.PairingStatusConfirmed) {
+		t.Fatalf("expected confirmed, got %#v", confirmed)
+	}
+	if !transport.confirmRequest.Confirmed {
+		t.Fatal("expected confirm request to be sent")
+	}
+	trusted, err := db.ListTrustedPeers()
+	if err != nil {
+		t.Fatalf("list trusted: %v", err)
+	}
+	if len(trusted) != 1 || trusted[0].DeviceID != "peer-1" {
+		t.Fatalf("expected trusted peer, got %#v", trusted)
+	}
+}
+
+func TestRejectPairingNotifiesRemoteAndDoesNotTrust(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-1", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+	transport := &fakePeerTransport{}
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: session.NewService(), Transport: transport})
+
+	start, err := svc.AcceptIncomingPairing(context.Background(), protocol.PairingStartRequest{
+		PairingID:            "pair-in",
+		InitiatorDeviceID:    "peer-1",
+		InitiatorDeviceName:  "peer",
+		InitiatorFingerprint: "fp-peer",
+		InitiatorNonce:       "nonce-a",
+		AgentTCPPort:         19090,
+	})
+	if err != nil {
+		t.Fatalf("unexpected incoming pairing error: %v", err)
+	}
+
+	rejected, err := svc.RejectPairing(context.Background(), start.PairingID)
+	if err != nil {
+		t.Fatalf("unexpected reject error: %v", err)
+	}
+	if rejected.Status != string(session.PairingStatusRejected) {
+		t.Fatalf("expected rejected, got %#v", rejected)
+	}
+	if transport.confirmRequest.Confirmed {
+		t.Fatal("expected remote notify with Confirmed=false")
+	}
+	trusted, err := db.ListTrustedPeers()
+	if err != nil {
+		t.Fatalf("list trusted: %v", err)
+	}
+	if len(trusted) != 0 {
+		t.Fatalf("expected no trusted peers, got %#v", trusted)
+	}
+}
+
+func TestStartPairingRejectsIncompatiblePeer(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	registry.Upsert(discovery.Announcement{ProtocolVersion: "1", DeviceID: "peer-old", DeviceName: "old", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+	transport := &fakePeerTransport{}
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: session.NewService(), Transport: transport})
+
+	if _, err := svc.StartPairing(context.Background(), "peer-old"); !errors.Is(err, protocol.ErrPeerProtocolMismatch) {
+		t.Fatalf("expected protocol mismatch, got %v", err)
+	}
+}
+
+func TestStartPairingSupersededDoesNotCreateLocalPairing(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+	if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: "local-1", DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-2", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+	transport := &fakePeerTransport{startResponse: protocol.PairingStartResponse{Status: "superseded", PairingID: "pair-other"}}
+	pairings := session.NewService()
+	svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: pairings, Transport: transport})
+
+	if _, err := svc.StartPairing(context.Background(), "peer-2"); !errors.Is(err, session.ErrPairingSuperseded) {
+		t.Fatalf("expected superseded, got %v", err)
+	}
+	if len(pairings.ListPairings()) != 0 {
+		t.Fatalf("expected no local pairing, got %#v", pairings.ListPairings())
+	}
+}
+
+func TestSimultaneousPairingSmallerDeviceIDWins(t *testing.T) {
+	cases := []struct {
+		name          string
+		localDeviceID string
+		expectStatus  string
+		expectPending int
+		expectInited  bool
+	}{
+		{name: "local wins", localDeviceID: "alocal-1", expectStatus: "superseded", expectPending: 1, expectInited: true},
+		{name: "local loses", localDeviceID: "zlocal-1", expectStatus: "ok", expectPending: 1, expectInited: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := openAppTestStore(t)
+			if err != nil {
+				t.Fatalf("unexpected store error: %v", err)
+			}
+			defer db.Close()
+			if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: tc.localDeviceID, DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("save local device: %v", err)
+			}
+
+			registry := discovery.NewRegistry()
+			registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-2", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+			transport := &fakePeerTransport{startResponse: protocol.PairingStartResponse{
+				Status:               "ok",
+				PairingID:            "pair-out",
+				ResponderDeviceID:    "peer-2",
+				ResponderDeviceName:  "peer",
+				ResponderFingerprint: "fp-peer",
+				ResponderNonce:       "nonce-b",
+			}}
+			pairings := session.NewService()
+			svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: pairings, Transport: transport})
+
+			if _, err := svc.StartPairing(context.Background(), "peer-2"); err != nil {
+				t.Fatalf("unexpected start pairing error: %v", err)
+			}
+
+			response, err := svc.AcceptIncomingPairing(context.Background(), protocol.PairingStartRequest{
+				ProtocolVersion:      discovery.SupportedProtocolVersion,
+				PairingID:            "pair-in",
+				InitiatorDeviceID:    "peer-2",
+				InitiatorDeviceName:  "peer",
+				InitiatorFingerprint: "fp-peer",
+				InitiatorNonce:       "nonce-c",
+				AgentTCPPort:         19090,
+			})
+			if err != nil {
+				t.Fatalf("unexpected incoming pairing error: %v", err)
+			}
+			if response.Status != tc.expectStatus {
+				t.Fatalf("expected status %s, got %#v", tc.expectStatus, response)
+			}
+
+			pending := pairings.ListPairings()
+			if len(pending) != tc.expectPending {
+				t.Fatalf("expected %d pairing(s), got %#v", tc.expectPending, pending)
+			}
+			if pending[0].Initiator != tc.expectInited {
+				t.Fatalf("unexpected initiator flag: %#v", pending[0])
+			}
+		})
+	}
+}
+
+func TestStartPairingResolvesIncomingPairingConflict(t *testing.T) {
+	cases := []struct {
+		name          string
+		localDeviceID string
+		expectError   bool
+		expectInited  bool
+		expectStarts  int
+	}{
+		{name: "local wins when smaller", localDeviceID: "alocal-1", expectError: false, expectInited: true, expectStarts: 1},
+		{name: "local waits when larger", localDeviceID: "zlocal-1", expectError: true, expectInited: false, expectStarts: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := openAppTestStore(t)
+			if err != nil {
+				t.Fatalf("unexpected store error: %v", err)
+			}
+			defer db.Close()
+			if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: tc.localDeviceID, DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("save local device: %v", err)
+			}
+
+			registry := discovery.NewRegistry()
+			registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-2", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+			transport := &fakePeerTransport{startResponse: protocol.PairingStartResponse{
+				Status:               "ok",
+				PairingID:            "pair-out",
+				ResponderDeviceID:    "peer-2",
+				ResponderDeviceName:  "peer",
+				ResponderFingerprint: "fp-peer",
+				ResponderNonce:       "nonce-b",
+			}}
+			pairings := session.NewService()
+			svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: pairings, Transport: transport})
+
+			if _, err := svc.AcceptIncomingPairing(context.Background(), protocol.PairingStartRequest{
+				ProtocolVersion:      discovery.SupportedProtocolVersion,
+				PairingID:            "pair-in",
+				InitiatorDeviceID:    "peer-2",
+				InitiatorDeviceName:  "peer",
+				InitiatorFingerprint: "fp-peer",
+				InitiatorNonce:       "nonce-a",
+				AgentTCPPort:         19090,
+			}); err != nil {
+				t.Fatalf("unexpected incoming pairing error: %v", err)
+			}
+
+			_, err = svc.StartPairing(context.Background(), "peer-2")
+			if tc.expectError {
+				if !errors.Is(err, session.ErrPairingSuperseded) {
+					t.Fatalf("expected superseded, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected start pairing error: %v", err)
+			}
+			if transport.startCalls != tc.expectStarts {
+				t.Fatalf("expected %d start call(s), got %d", tc.expectStarts, transport.startCalls)
+			}
+
+			pending := pairings.ListPairings()
+			if len(pending) != 1 {
+				t.Fatalf("expected exactly one pending pairing, got %#v", pending)
+			}
+			if pending[0].Initiator != tc.expectInited {
+				t.Fatalf("unexpected initiator flag: %#v", pending[0])
+			}
+		})
+	}
+}
+
+func TestStartPairingReconcilesConcurrentIncoming(t *testing.T) {
+	cases := []struct {
+		name          string
+		localDeviceID string
+		expectError   bool
+		expectInited  bool
+	}{
+		{name: "local wins", localDeviceID: "alocal-1", expectError: false, expectInited: true},
+		{name: "local loses", localDeviceID: "zlocal-1", expectError: true, expectInited: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := openAppTestStore(t)
+			if err != nil {
+				t.Fatalf("unexpected store error: %v", err)
+			}
+			defer db.Close()
+			if err := db.SaveLocalDevice(domain.LocalDevice{DeviceID: tc.localDeviceID, DeviceName: "my-pc", PublicKeyPEM: "public", PrivateKeyPEM: "private", CreatedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("save local device: %v", err)
+			}
+
+			registry := discovery.NewRegistry()
+			registry.Upsert(discovery.Announcement{ProtocolVersion: discovery.SupportedProtocolVersion, DeviceID: "peer-2", DeviceName: "peer", AgentTCPPort: 19090}, "192.168.1.10:19090", time.Now().UTC())
+			transport := &fakePeerTransport{startResponse: protocol.PairingStartResponse{
+				Status:               "ok",
+				PairingID:            "pair-out",
+				ResponderDeviceID:    "peer-2",
+				ResponderDeviceName:  "peer",
+				ResponderFingerprint: "fp-peer",
+				ResponderNonce:       "nonce-b",
+			}}
+			pairings := session.NewService()
+			svc := NewRuntimeService(RuntimeDeps{Config: config.Default(), Store: db, Discovery: registry, Pairings: pairings, Transport: transport})
+			transport.onStart = func() {
+				_, _ = svc.AcceptIncomingPairing(context.Background(), protocol.PairingStartRequest{
+					ProtocolVersion:      discovery.SupportedProtocolVersion,
+					PairingID:            "pair-peer",
+					InitiatorDeviceID:    "peer-2",
+					InitiatorDeviceName:  "peer",
+					InitiatorFingerprint: "fp-peer",
+					InitiatorNonce:       "nonce-peer",
+					AgentTCPPort:         19090,
+				})
+			}
+
+			_, err = svc.StartPairing(context.Background(), "peer-2")
+			if tc.expectError {
+				if !errors.Is(err, session.ErrPairingSuperseded) {
+					t.Fatalf("expected superseded, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected start pairing error: %v", err)
+			}
+
+			pending := pairings.ListPairings()
+			if len(pending) != 1 {
+				t.Fatalf("expected exactly one pending pairing, got %#v", pending)
+			}
+			if pending[0].Initiator != tc.expectInited {
+				t.Fatalf("unexpected initiator flag: %#v", pending[0])
+			}
+		})
+	}
+}
+
+func TestSendTextMessageRoutesToRequestedConversationAndPublishesPeerID(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-route",
+		DeviceName:        "peer-route",
+		PinnedFingerprint: "fingerprint-route",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 12, 3, 8, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+
+	registry := discovery.NewRegistry()
+	registry.Upsert(discovery.Announcement{
+		ProtocolVersion: "2",
+		DeviceID:        "peer-route",
+		DeviceName:      "peer-route",
+		AgentTCPPort:    19090,
+	}, "192.168.1.20:19090", time.Now().UTC())
+
+	publisher := &fakeEventPublisher{}
+	transport := &fakePeerTransport{ackResponse: protocol.AckResponse{Status: "accepted"}}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: registry,
+		Pairings:  session.NewService(),
+		Transport: transport,
+		Events:    publisher,
+	})
+
+	conversationA, err := db.CreateConversation("peer-route", "会话 A")
+	if err != nil {
+		t.Fatalf("create conversation A: %v", err)
+	}
+	conversationB, err := db.CreateConversation("peer-route", "会话 B")
+	if err != nil {
+		t.Fatalf("create conversation B: %v", err)
+	}
+
+	snapshotA, err := svc.SendTextMessage(context.Background(), conversationA.ConversationID, "to-a")
+	if err != nil {
+		t.Fatalf("send text to conversation A: %v", err)
+	}
+	if snapshotA.ConversationID != conversationA.ConversationID || snapshotA.PeerDeviceID != "peer-route" {
+		t.Fatalf("unexpected message snapshot: %#v", snapshotA)
+	}
+	if _, err := svc.SendTextMessage(context.Background(), conversationB.ConversationID, "to-b"); err != nil {
+		t.Fatalf("send text to conversation B: %v", err)
+	}
+
+	messagesA, err := db.ListMessages(conversationA.ConversationID)
+	if err != nil {
+		t.Fatalf("list conversation A messages: %v", err)
+	}
+	if len(messagesA) != 1 || messagesA[0].Body != "to-a" {
+		t.Fatalf("expected message routed to conversation A, got %#v", messagesA)
+	}
+	messagesB, err := db.ListMessages(conversationB.ConversationID)
+	if err != nil {
+		t.Fatalf("list conversation B messages: %v", err)
+	}
+	if len(messagesB) != 1 || messagesB[0].Body != "to-b" {
+		t.Fatalf("expected message routed to conversation B, got %#v", messagesB)
+	}
+
+	var routed bool
+	for _, event := range publisher.payloads {
+		if event.kind != "message.upserted" {
+			continue
+		}
+		snapshot, ok := event.payload.(MessageSnapshot)
+		if !ok {
+			t.Fatalf("unexpected message event payload: %#v", event.payload)
+		}
+		if snapshot.ConversationID == conversationB.ConversationID && snapshot.PeerDeviceID == "peer-route" {
+			routed = true
+		}
+	}
+	if !routed {
+		t.Fatalf("expected message event to carry peer device id, got %#v", publisher.payloads)
+	}
+}
+
+func TestSendTextMessageRejectsUnknownConversationAndUntrustedPeer(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	untrustedConversation, err := db.CreateConversation("peer-untrusted", "未信任")
+	if err != nil {
+		t.Fatalf("create untrusted conversation: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Transport: &fakePeerTransport{ackResponse: protocol.AckResponse{Status: "accepted"}},
+	})
+
+	if _, err := svc.SendTextMessage(context.Background(), "conv-missing", "hello"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected unknown conversation error, got %v", err)
+	}
+	if _, err := svc.SendTextMessage(context.Background(), untrustedConversation.ConversationID, "hello"); err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("expected untrusted peer error, got %v", err)
+	}
+}
+
+func TestEnsureConversationForPeerReusesLatestConversation(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-ensure",
+		DeviceName:        "peer-ensure",
+		PinnedFingerprint: "fingerprint-ensure",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Transport: &fakePeerTransport{ackResponse: protocol.AckResponse{Status: "accepted"}},
+	})
+
+	first, err := svc.EnsureConversationForPeer(context.Background(), "peer-ensure")
+	if err != nil {
+		t.Fatalf("ensure conversation for peer: %v", err)
+	}
+	if first.ConversationID == "" || first.PeerDeviceID != "peer-ensure" {
+		t.Fatalf("unexpected conversation snapshot: %#v", first)
+	}
+
+	second, err := svc.EnsureConversationForPeer(context.Background(), "peer-ensure")
+	if err != nil {
+		t.Fatalf("ensure conversation for peer again: %v", err)
+	}
+	if second.ConversationID != first.ConversationID {
+		t.Fatalf("expected latest conversation reuse, got %s then %s", first.ConversationID, second.ConversationID)
+	}
+
+	if _, err := svc.EnsureConversationForPeer(context.Background(), "peer-missing"); err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("expected untrusted peer error, got %v", err)
+	}
+}
+
+func TestRemoveMessagesPublishesConversationSnapshot(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.SaveLocalDevice(domain.LocalDevice{
+		DeviceID:      "local-1",
+		DeviceName:    "office-pc",
+		PublicKeyPEM:  "public",
+		PrivateKeyPEM: "private",
+		CreatedAt:     time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-batch",
+		DeviceName:        "peer-batch",
+		PinnedFingerprint: "fingerprint-batch",
+		Trusted:           true,
+		UpdatedAt:         time.Date(2026, 12, 3, 10, 1, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("save peer: %v", err)
+	}
+	conversation, err := db.CreateConversation("peer-batch", "批量删除")
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	now := time.Date(2026, 12, 3, 10, 2, 0, 0, time.UTC)
+	incoming := domain.Message{MessageID: "msg-in", ConversationID: conversation.ConversationID, Direction: "incoming", Kind: "text", Body: "in", Status: "sent", CreatedAt: now}
+	outgoing := domain.Message{MessageID: "msg-out", ConversationID: conversation.ConversationID, Direction: "outgoing", Kind: "text", Body: "out", Status: "sent", CreatedAt: now.Add(time.Second)}
+	if err := db.SaveMessage(incoming); err != nil {
+		t.Fatalf("save incoming message: %v", err)
+	}
+	if err := db.SaveMessage(outgoing); err != nil {
+		t.Fatalf("save outgoing message: %v", err)
+	}
+
+	publisher := &fakeEventPublisher{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+		Events:    publisher,
+	})
+
+	snapshot, err := svc.RemoveMessages(context.Background(), conversation.ConversationID, []string{incoming.MessageID, outgoing.MessageID})
+	if err != nil {
+		t.Fatalf("remove messages: %v", err)
+	}
+	if snapshot.ConversationID != conversation.ConversationID || snapshot.UnreadCount != 0 || snapshot.Name != "批量删除" {
+		t.Fatalf("unexpected conversation snapshot after batch delete: %#v", snapshot)
+	}
+	messages, err := db.ListMessages(conversation.ConversationID)
+	if err != nil {
+		t.Fatalf("list messages after batch delete: %v", err)
+	}
+	if len(messages) != 0 {
+		t.Fatalf("expected all messages deleted, got %#v", messages)
+	}
+
+	var published bool
+	for _, event := range publisher.payloads {
+		if event.kind != "conversation.updated" {
+			continue
+		}
+		if updated, ok := event.payload.(ConversationSnapshot); ok && updated.ConversationID == conversation.ConversationID {
+			published = true
+		}
+	}
+	if !published {
+		t.Fatalf("expected conversation.updated event after batch delete, got %#v", publisher.payloads)
+	}
+
+	if _, err := svc.RemoveMessages(context.Background(), "conv-missing", []string{"msg-in"}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected missing conversation error, got %v", err)
+	}
+}
+
+func TestListMessageHistoryDefaultsToTwentyMessagesAndCarriesPeerID(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	conversation, err := db.EnsureConversation("peer-page20")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	base := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	for i := 0; i < 25; i++ {
+		if err := db.SaveMessage(domain.Message{
+			MessageID:      fmt.Sprintf("msg-%02d", i),
+			ConversationID: conversation.ConversationID,
+			Direction:      "incoming",
+			Kind:           "text",
+			Body:           fmt.Sprintf("body-%02d", i),
+			Status:         "sent",
+			CreatedAt:      base.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatalf("save message %d: %v", i, err)
+		}
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    config.Default(),
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+
+	page, err := svc.ListMessageHistory(context.Background(), conversation.ConversationID, "")
+	if err != nil {
+		t.Fatalf("list message history: %v", err)
+	}
+	if !page.HasMore || len(page.Messages) != 20 {
+		t.Fatalf("expected latest 20 messages with more history, got %d hasMore=%v", len(page.Messages), page.HasMore)
+	}
+	if page.Messages[0].MessageID != "msg-05" || page.Messages[19].MessageID != "msg-24" {
+		t.Fatalf("unexpected first page window: %#v", page.Messages)
+	}
+	if page.Messages[0].PeerDeviceID != "peer-page20" {
+		t.Fatalf("expected history snapshot to carry peer device id, got %#v", page.Messages[0])
+	}
+}
+
+func TestUpdateSettingsPersistsAndAppliesDownloadDir(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.DefaultDownloadDir = t.TempDir()
+	cfg.IdentityFilePath = filepath.Join(t.TempDir(), "identity.json")
+
+	identity, err := device.EnsureLocalDevice(cfg.IdentityFilePath, "my-pc")
+	if err != nil {
+		t.Fatalf("ensure local device: %v", err)
+	}
+	if err := db.SaveLocalDevice(identity); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-settings",
+		DeviceName:        "peer-settings",
+		PinnedFingerprint: "fingerprint-settings",
+		Trusted:           true,
+		UpdatedAt:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("upsert trusted peer: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    cfg,
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+
+	newDir := t.TempDir()
+	settings, err := svc.UpdateSettings(SettingsSnapshot{
+		DeviceName:          "my-pc",
+		DownloadDir:         newDir,
+		MaxAutoAcceptFileMB: 128,
+	})
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	if settings.DownloadDir != newDir || settings.MaxAutoAcceptFileMB != 128 {
+		t.Fatalf("unexpected settings snapshot: %#v", settings)
+	}
+
+	persisted, err := config.LoadSettings(cfg.DataDir)
+	if err != nil {
+		t.Fatalf("load persisted settings: %v", err)
+	}
+	if persisted.DownloadDir != newDir || persisted.MaxAutoAcceptFileMB != 128 {
+		t.Fatalf("unexpected persisted settings: %#v", persisted)
+	}
+
+	if _, err := svc.AcceptIncomingFileTransfer(context.Background(), protocol.FileTransferRequest{
+		SenderDeviceID: "peer-settings",
+		FileName:       "landing.txt",
+		FileSize:       int64(len("hello")),
+		TransferID:     "transfer-settings",
+		MessageID:      "msg-settings",
+	}, strings.NewReader("hello")); err != nil {
+		t.Fatalf("accept incoming file: %v", err)
+	}
+
+	matches, err := filepath.Glob(filepath.Join(newDir, "landing*.txt"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected incoming file in new download dir, got %#v err=%v", matches, err)
+	}
+	if matches, err := filepath.Glob(filepath.Join(cfg.DefaultDownloadDir, "landing*.txt")); err != nil || len(matches) != 0 {
+		t.Fatalf("expected old download dir to stay empty, got %#v err=%v", matches, err)
+	}
+}
+
+func TestIncomingFileOverLimitRejected(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.DefaultDownloadDir = t.TempDir()
+	cfg.IdentityFilePath = filepath.Join(t.TempDir(), "identity.json")
+
+	identity, err := device.EnsureLocalDevice(cfg.IdentityFilePath, "my-pc")
+	if err != nil {
+		t.Fatalf("ensure local device: %v", err)
+	}
+	if err := db.SaveLocalDevice(identity); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-limit",
+		DeviceName:        "peer-limit",
+		PinnedFingerprint: "fingerprint-limit",
+		Trusted:           true,
+		UpdatedAt:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("upsert trusted peer: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    cfg,
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+	if _, err := svc.UpdateSettings(SettingsSnapshot{
+		DeviceName:          "my-pc",
+		DownloadDir:         cfg.DefaultDownloadDir,
+		MaxAutoAcceptFileMB: 1,
+	}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+
+	overLimit := int64(2 << 20)
+	if _, err := svc.AcceptIncomingFileTransfer(context.Background(), protocol.FileTransferRequest{
+		SenderDeviceID: "peer-limit",
+		FileName:       "huge.bin",
+		FileSize:       overLimit,
+		TransferID:     "transfer-limit",
+		MessageID:      "msg-limit",
+	}, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("expected over-limit single-stream transfer rejected, got %v", err)
+	}
+	if _, err := svc.StartIncomingTransferSession(context.Background(), protocol.TransferSessionStartRequest{
+		SenderDeviceID: "peer-limit",
+		FileName:       "huge.bin",
+		FileSize:       overLimit,
+		TransferID:     "transfer-limit-session",
+		MessageID:      "msg-limit-session",
+	}); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("expected over-limit session transfer rejected, got %v", err)
+	}
+
+	conversations, err := db.ListConversations()
+	if err != nil || len(conversations) != 0 {
+		t.Fatalf("expected no messages stored for rejected files, got %#v err=%v", conversations, err)
+	}
+}
+
+func TestUpdateSettingsRenamesLocalDevice(t *testing.T) {
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	defer db.Close()
+
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.DefaultDownloadDir = t.TempDir()
+	cfg.IdentityFilePath = filepath.Join(t.TempDir(), "identity.json")
+
+	identity, err := device.EnsureLocalDevice(cfg.IdentityFilePath, "旧名字")
+	if err != nil {
+		t.Fatalf("ensure local device: %v", err)
+	}
+	if err := db.SaveLocalDevice(identity); err != nil {
+		t.Fatalf("save local device: %v", err)
+	}
+
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:    cfg,
+		Store:     db,
+		Discovery: discovery.NewRegistry(),
+		Pairings:  session.NewService(),
+	})
+	var renamed []string
+	svc.SetLocalDeviceNameUpdater(func(name string) {
+		renamed = append(renamed, name)
+	})
+
+	snapshot, err := svc.UpdateSettings(SettingsSnapshot{
+		DeviceName:          "新名字",
+		DownloadDir:         cfg.DefaultDownloadDir,
+		MaxAutoAcceptFileMB: 64,
+	})
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	if snapshot.DeviceName != "新名字" {
+		t.Fatalf("unexpected settings snapshot: %#v", snapshot)
+	}
+
+	content, err := os.ReadFile(cfg.IdentityFilePath)
+	if err != nil {
+		t.Fatalf("read identity file: %v", err)
+	}
+	var identityOnDisk domain.LocalDevice
+	if err := json.Unmarshal(content, &identityOnDisk); err != nil {
+		t.Fatalf("decode identity file: %v", err)
+	}
+	if identityOnDisk.DeviceName != "新名字" || identityOnDisk.DeviceID != identity.DeviceID {
+		t.Fatalf("unexpected identity file device: %#v", identityOnDisk)
+	}
+
+	bootstrap, err := svc.Bootstrap()
+	if err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if bootstrap.LocalDeviceName != "新名字" {
+		t.Fatalf("expected bootstrap to expose renamed device, got %#v", bootstrap.LocalDeviceName)
+	}
+	if len(renamed) != 1 || renamed[0] != "新名字" {
+		t.Fatalf("expected discovery name updater to receive new name, got %#v", renamed)
+	}
 }

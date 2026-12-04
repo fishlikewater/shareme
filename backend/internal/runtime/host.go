@@ -8,27 +8,52 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"shareme/backend/internal/app"
 	"shareme/backend/internal/config"
-	"shareme/backend/internal/device"
 	"shareme/backend/internal/discovery"
-	"shareme/backend/internal/localfile"
+	"shareme/backend/internal/domain"
 	"shareme/backend/internal/protocol"
 	"shareme/backend/internal/security"
-	"shareme/backend/internal/session"
-	"shareme/backend/internal/store"
-	"shareme/backend/internal/transfer"
 )
+
+// Deps carries the services the bean graph already constructed. The host only
+// opens listeners, runs background loops and sequences shutdown.
+type Deps struct {
+	Registry        *discovery.Registry
+	RuntimeService  *app.RuntimeService
+	PeerCertificate tls.Certificate
+	LocalDevice     domain.LocalDevice
+	Accelerated     *AcceleratedEndpoint
+}
 
 type Options struct {
 	Config config.AppConfig
 	Logger *log.Logger
-	Now    func() time.Time
 	Events app.EventPublisher
+	Deps   Deps
+}
+
+func (d Deps) validate() error {
+	var missing []string
+	if d.Registry == nil {
+		missing = append(missing, "discovery registry")
+	}
+	if d.RuntimeService == nil {
+		missing = append(missing, "runtime service")
+	}
+	if len(d.PeerCertificate.Certificate) == 0 {
+		missing = append(missing, "peer certificate")
+	}
+	if d.LocalDevice.DeviceID == "" {
+		missing = append(missing, "local device")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("runtime host missing dependencies: %v", missing)
+	}
+	return nil
 }
 
 type Host struct {
@@ -36,38 +61,36 @@ type Host struct {
 
 	cfg    config.AppConfig
 	logger *log.Logger
-	now    func() time.Time
 	events app.EventPublisher
+	deps   Deps
 	errs   chan error
 
 	runCancel func()
 	started   bool
 
-	store               *store.DB
-	registry            *discovery.Registry
-	runtimeService      *app.RuntimeService
-	discoveryRunner     *discovery.Runner
-	peerServer          *http.Server
-	acceleratedListener *transfer.AcceleratedListener
+	runtimeService  *app.RuntimeService
+	discoveryRunner *discovery.Runner
+	peerServer      *http.Server
 }
 
 func NewHost(opts Options) *Host {
-	if opts.Now == nil {
-		opts.Now = time.Now
-	}
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
 	}
 	return &Host{
 		cfg:    opts.Config,
 		logger: opts.Logger,
-		now:    opts.Now,
 		events: opts.Events,
+		deps:   opts.Deps,
 		errs:   make(chan error, 2),
 	}
 }
 
 func (h *Host) Start(ctx context.Context) error {
+	if err := h.deps.validate(); err != nil {
+		return err
+	}
+
 	h.mu.Lock()
 	if h.started {
 		h.mu.Unlock()
@@ -85,78 +108,25 @@ func (h *Host) Start(ctx context.Context) error {
 		}
 	}()
 
-	dbPath := h.cfg.DatabasePath
-	if dbPath == "" {
-		dbPath = filepath.Join(h.cfg.DataDir, "shareme.db")
-	}
-	db, err := store.Open(dbPath)
-	if err != nil {
-		return fmt.Errorf("open sqlite store: %w", err)
-	}
-
-	localDevice, err := device.EnsureLocalDevice(h.cfg.IdentityFilePath, h.cfg.DeviceName)
-	if err != nil {
-		_ = db.Close()
-		return fmt.Errorf("ensure local device: %w", err)
-	}
-	if err := db.SaveLocalDevice(localDevice); err != nil {
-		_ = db.Close()
-		return fmt.Errorf("persist local device: %w", err)
-	}
-
-	peerCertificate, err := security.BuildTLSCertificate(localDevice)
-	if err != nil {
-		_ = db.Close()
-		return fmt.Errorf("build peer tls certificate: %w", err)
-	}
-
-	registry := discovery.NewRegistry()
-	pairingService := session.NewService()
-	localFileManager := localfile.NewManager(localfile.NewPicker(), localfile.DefaultLeaseTTL, h.now)
-	peerTransport := protocol.NewHTTPPeerTransport(protocol.HTTPPeerTransportOptions{
-		Scheme: "https",
-		ClientFactory: func(expectedFingerprint string) *http.Client {
-			return protocol.NewPeerHTTPClient(security.NewClientTLSConfig(peerCertificate, expectedFingerprint))
-		},
-		TransferClientFactory: func(expectedFingerprint string) *http.Client {
-			return protocol.NewLANPeerHTTPClient(security.NewClientTLSConfig(peerCertificate, expectedFingerprint))
-		},
-	})
-
-	var acceleratedListener *transfer.AcceleratedListener
-	if h.cfg.AcceleratedEnabled {
-		dataListener, err := net.Listen("tcp", fmt.Sprintf(":%d", h.cfg.AcceleratedDataPort))
-		if err != nil {
-			_ = db.Close()
-			return fmt.Errorf("listen accelerated data port: %w", err)
-		}
-		acceleratedListener = transfer.NewAcceleratedListener(dataListener)
+	if h.deps.Accelerated.Enabled() {
 		go func() {
-			if err := acceleratedListener.Serve(runCtx); err != nil && !errors.Is(err, net.ErrClosed) {
+			if err := h.deps.Accelerated.Serve(runCtx); err != nil && !errors.Is(err, net.ErrClosed) {
 				h.logger.Printf("accelerated listener stopped with error: %v", err)
 				h.reportAsyncError(fmt.Errorf("accelerated listener stopped: %w", err))
 			}
 		}()
 	}
 
-	runtimeService := app.NewRuntimeService(app.RuntimeDeps{
-		Config:              h.cfg,
-		Store:               db,
-		Discovery:           registry,
-		Pairings:            pairingService,
-		Events:              h.events,
-		Transport:           peerTransport,
-		LocalFiles:          localFileManager,
-		AcceleratedSessions: acceleratedListener,
-	})
-
+	registry := h.deps.Registry
+	runtimeService := h.deps.RuntimeService
 	discoveryRunner := discovery.NewRunner(discovery.RunnerOptions{
 		ListenAddr:    h.cfg.DiscoveryListenAddr,
 		BroadcastAddr: h.cfg.DiscoveryBroadcastAddr,
+		Interval:      h.cfg.DiscoveryInterval,
 		LocalAnnouncement: discovery.Announcement{
-			ProtocolVersion: "1",
-			DeviceID:        localDevice.DeviceID,
-			DeviceName:      localDevice.DeviceName,
+			ProtocolVersion: discovery.SupportedProtocolVersion,
+			DeviceID:        h.deps.LocalDevice.DeviceID,
+			DeviceName:      h.deps.LocalDevice.DeviceName,
 			AgentTCPPort:    h.cfg.AgentTCPPort,
 		},
 		OnAnnouncement: func(announcement discovery.Announcement, addr string, seenAt time.Time) {
@@ -165,12 +135,12 @@ func (h *Host) Start(ctx context.Context) error {
 		},
 	})
 	if err := discoveryRunner.Start(runCtx); err != nil {
-		if acceleratedListener != nil {
-			_ = acceleratedListener.Close()
-		}
-		_ = db.Close()
 		return fmt.Errorf("start discovery runner: %w", err)
 	}
+	runtimeService.SetLocalDeviceNameUpdater(discoveryRunner.SetLocalDeviceName)
+	h.mu.Lock()
+	h.discoveryRunner = discoveryRunner
+	h.mu.Unlock()
 
 	peerServer := &http.Server{
 		Addr:    fmt.Sprintf(":%d", h.cfg.AgentTCPPort),
@@ -178,17 +148,10 @@ func (h *Host) Start(ctx context.Context) error {
 	}
 	peerListener, err := net.Listen("tcp", peerServer.Addr)
 	if err != nil {
-		if err := discoveryRunner.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			h.logger.Printf("close discovery runner after listen failure: %v", err)
-		}
-		if acceleratedListener != nil {
-			_ = acceleratedListener.Close()
-		}
-		_ = db.Close()
 		return fmt.Errorf("listen peer server: %w", err)
 	}
 	go func() {
-		tlsListener := tls.NewListener(peerListener, security.NewServerTLSConfig(peerCertificate))
+		tlsListener := tls.NewListener(peerListener, security.NewServerTLSConfig(h.deps.PeerCertificate))
 		if err := peerServer.Serve(tlsListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			h.logger.Printf("peer server stopped with error: %v", err)
 			h.reportAsyncError(fmt.Errorf("peer server stopped: %w", err))
@@ -197,12 +160,8 @@ func (h *Host) Start(ctx context.Context) error {
 	go runtimeService.RunHeartbeatLoop(runCtx)
 
 	h.mu.Lock()
-	h.store = db
-	h.registry = registry
 	h.runtimeService = runtimeService
-	h.discoveryRunner = discoveryRunner
 	h.peerServer = peerServer
-	h.acceleratedListener = acceleratedListener
 	h.mu.Unlock()
 
 	started = true
@@ -213,17 +172,12 @@ func (h *Host) Close(ctx context.Context) error {
 	h.mu.Lock()
 	runCancel := h.runCancel
 	peerServer := h.peerServer
-	acceleratedListener := h.acceleratedListener
 	discoveryRunner := h.discoveryRunner
-	db := h.store
 
 	h.runCancel = nil
 	h.peerServer = nil
-	h.acceleratedListener = nil
 	h.discoveryRunner = nil
 	h.runtimeService = nil
-	h.registry = nil
-	h.store = nil
 	h.started = false
 	h.mu.Unlock()
 
@@ -237,18 +191,11 @@ func (h *Host) Close(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	if acceleratedListener != nil {
-		if err := acceleratedListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			errs = append(errs, err)
-		}
+	if err := h.deps.Accelerated.Close(); err != nil {
+		errs = append(errs, err)
 	}
 	if discoveryRunner != nil {
 		if err := discoveryRunner.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			errs = append(errs, err)
-		}
-	}
-	if db != nil {
-		if err := db.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}

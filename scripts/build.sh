@@ -59,46 +59,6 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-# --- CI mode ---
-if [ -n "$CI_PLATFORM" ]; then
-    echo ""
-    echo "========== CI Build: $CI_PLATFORM =========="
-
-    # Desktop
-    echo ""
-    echo "--- Desktop ---"
-    "$SCRIPT_DIR/build-desktop.sh" "$CI_PLATFORM"
-
-    # Agent
-    echo ""
-    echo "--- Agent ---"
-    os="${CI_PLATFORM%%/*}"
-    arch="${CI_PLATFORM##*/}"
-
-    if [ "$CI_PLATFORM" = "darwin/universal" ]; then
-        GOOS=darwin GOARCH=amd64 GOTELEMETRY=off CGO_ENABLED=0 \
-            "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-amd64"
-        GOOS=darwin GOARCH=arm64 GOTELEMETRY=off CGO_ENABLED=0 \
-            "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-arm64"
-    else
-        ext=""
-        [ "$os" = "windows" ] && ext=".exe"
-        GOOS="$os" GOARCH="$arch" GOTELEMETRY=off CGO_ENABLED=0 \
-            "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-${os}-${arch}${ext}"
-    fi
-
-    # Package
-    if ! $SKIP_PACKAGE; then
-        echo ""
-        echo "--- Package ---"
-        package_platform "$CI_PLATFORM"
-    fi
-
-    echo ""
-    echo "========== Done: dist/release/ =========="
-    exit 0
-fi
-
 # --- All-targets mode ---
 DESKTOP_PLATFORMS="${DESKTOP_PLATFORMS:-$DEFAULT_PLATFORM}"
 
@@ -118,7 +78,7 @@ build_desktop() {
     local platform="$1"
     echo ""
     echo "=== Building desktop for $platform ==="
-    "$SCRIPT_DIR/build-desktop.sh" "$platform"
+    bash "$SCRIPT_DIR/build-desktop.sh" "$platform"
 }
 
 build_agent() {
@@ -130,7 +90,73 @@ build_agent() {
     echo ""
     echo "=== Building agent for $goos/$goarch -> $out ==="
     GOOS="$goos" GOARCH="$goarch" GOTELEMETRY=off CGO_ENABLED=0 \
-        "$SCRIPT_DIR/build-agent.sh" "$out"
+        bash "$SCRIPT_DIR/build-agent.sh" "$out"
+}
+
+resolve_version() {
+    local v
+    v="$(git -C "$PROJECT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+    v="${v#v}"
+    if [ -z "$v" ]; then
+        v="0.0.0"
+    fi
+    echo "$v"
+}
+
+package_linux_deb() {
+    local platform="$1" name="$2"
+    local arch="${platform##*/}"
+    local version stage deb
+    version="$(resolve_version)"
+    stage="$PROJECT_DIR/dist/package/$name-deb"
+    deb="$PROJECT_DIR/dist/release/$name.deb"
+
+    if [ ! -e "$PROJECT_DIR/backend/build/bin/shareme" ] || \
+        [ ! -e "$PROJECT_DIR/dist/shareme-agent-linux-${arch}" ]; then
+        echo "Warning: deb skipped: missing desktop or agent artifact for $platform"
+        return
+    fi
+
+    rm -rf "$stage"
+    mkdir -p "$stage/DEBIAN" "$stage/usr/bin" \
+        "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/512x512/apps"
+    cp "$PROJECT_DIR/backend/build/bin/shareme" "$stage/usr/bin/shareme"
+    cp "$PROJECT_DIR/dist/shareme-agent-linux-${arch}" "$stage/usr/bin/shareme-agent"
+    chmod 755 "$stage/usr/bin/shareme" "$stage/usr/bin/shareme-agent"
+    cp "$SCRIPT_DIR/linux/shareme.desktop" "$stage/usr/share/applications/shareme.desktop"
+    cp "$SCRIPT_DIR/linux/shareme.png" "$stage/usr/share/icons/hicolor/512x512/apps/shareme.png"
+
+    cat > "$stage/DEBIAN/control" <<EOF
+Package: shareme
+Version: $version
+Architecture: $arch
+Maintainer: shareme
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0
+Section: net
+Priority: optional
+Description: shareme 局域网消息与文件传输
+ 局域网内点对点消息与文件传输的桌面应用。
+EOF
+
+    echo "Packaging $deb ..."
+    dpkg-deb --build --root-owner-group "$stage" "$deb"
+    echo "Package created: $deb"
+}
+
+package_macos() {
+    local pkg_dir="$1" release_dir="$2" name="$3"
+    local zip_path="$release_dir/$name.zip"
+    local dmg_path="$release_dir/$name.dmg"
+
+    echo "Packaging $zip_path ..."
+    rm -f "$zip_path"
+    ditto -c -k --sequesterRsrc "$pkg_dir" "$zip_path"
+    echo "Package created: $zip_path"
+
+    echo "Packaging $dmg_path ..."
+    rm -f "$dmg_path"
+    hdiutil create -volname "shareme" -srcfolder "$pkg_dir" -ov -format UDZO "$dmg_path"
+    echo "Package created: $dmg_path"
 }
 
 package_platform() {
@@ -184,15 +210,64 @@ package_platform() {
     fi
 
     local archive="$release_dir/$name$ext"
-    echo "Packaging $archive ..."
 
     case "$platform" in
-        linux/*) tar -czf "$archive" -C "$pkg_dir" . ;;
-        *)       (cd "$pkg_dir" && zip -qr "$archive" .) ;;
+        linux/*)
+            echo "Packaging $archive ..."
+            tar -czf "$archive" -C "$pkg_dir" .
+            echo "Package created: $archive"
+            package_linux_deb "$platform" "$name"
+            ;;
+        darwin/*)
+            package_macos "$pkg_dir" "$release_dir" "$name"
+            ;;
+        *)
+            echo "Packaging $archive ..."
+            (cd "$pkg_dir" && zip -qr "$archive" .)
+            echo "Package created: $archive"
+            ;;
     esac
-
-    echo "Package created: $archive"
 }
+
+# --- CI mode ---
+if [ -n "$CI_PLATFORM" ]; then
+    echo ""
+    echo "========== CI Build: $CI_PLATFORM =========="
+
+    # Desktop
+    echo ""
+    echo "--- Desktop ---"
+    bash "$SCRIPT_DIR/build-desktop.sh" "$CI_PLATFORM"
+
+    # Agent
+    echo ""
+    echo "--- Agent ---"
+    os="${CI_PLATFORM%%/*}"
+    arch="${CI_PLATFORM##*/}"
+
+    if [ "$CI_PLATFORM" = "darwin/universal" ]; then
+        GOOS=darwin GOARCH=amd64 GOTELEMETRY=off CGO_ENABLED=0 \
+            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-amd64"
+        GOOS=darwin GOARCH=arm64 GOTELEMETRY=off CGO_ENABLED=0 \
+            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-arm64"
+    else
+        ext=""
+        [ "$os" = "windows" ] && ext=".exe"
+        GOOS="$os" GOARCH="$arch" GOTELEMETRY=off CGO_ENABLED=0 \
+            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-${os}-${arch}${ext}"
+    fi
+
+    # Package
+    if ! $SKIP_PACKAGE; then
+        echo ""
+        echo "--- Package ---"
+        package_platform "$CI_PLATFORM"
+    fi
+
+    echo ""
+    echo "========== Done: dist/release/ =========="
+    exit 0
+fi
 
 # --- Main (all-targets) ---
 

@@ -70,13 +70,14 @@ describe("FileMessageCard", () => {
     expect(progressbar.getAttribute("aria-valuetext")).not.toContain("ETA");
   });
 
-  it("完成态和失败态不展示 ETA", () => {
+  it("完成态和失败态不展示 ETA 与进度条", () => {
     const { rerender } = render(
       <FileMessageCard
         message={{ ...message, status: "done" }}
         transfer={{
           ...transfer,
           state: "done",
+          active: false,
           progressPercent: 100,
           bytesTransferred: transfer.fileSize,
           etaSeconds: 12,
@@ -85,15 +86,36 @@ describe("FileMessageCard", () => {
     );
 
     expect(screen.queryByText(/^ETA /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 
     rerender(
       <FileMessageCard
         message={{ ...message, status: "failed" }}
-        transfer={{ ...transfer, state: "failed", etaSeconds: 0 }}
+        transfer={{ ...transfer, state: "failed", active: false, etaSeconds: 0 }}
       />,
     );
 
     expect(screen.queryByText(/^ETA /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("仅在传输进行中展示进度条", () => {
+    const { rerender } = render(
+      <FileMessageCard message={message} transfer={{ ...transfer, state: "sending", active: true }} />,
+    );
+
+    const progressbar = screen.getByRole("progressbar", { name: "report.docx 传输进度" });
+    expect(progressbar).toHaveAttribute("aria-valuenow", "50");
+
+    rerender(
+      <FileMessageCard
+        message={{ ...message, status: "sent" }}
+        transfer={{ ...transfer, state: "sent", active: false, progressPercent: 100 }}
+      />,
+    );
+
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByText("已发送")).toBeInTheDocument();
   });
 
   it("rounds displayed percent while keeping precise progress width", () => {

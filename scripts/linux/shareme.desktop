@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=shareme
+Comment=局域网消息与文件传输
+Exec=shareme
+Icon=shareme
+Type=Application
+Categories=Network;InstantMessaging;
+Terminal=false
+StartupNotify=true

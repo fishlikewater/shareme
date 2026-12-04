@@ -103,6 +103,32 @@ export type SettingsSnapshot = {
   maxAutoAcceptFileMB: number;
 };
 
+export type AppInfoSnapshot = {
+  version: string;
+};
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up-to-date"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "error"
+  | "unsupported"
+  | LooseString;
+
+export type UpdateStatusSnapshot = {
+  phase: UpdatePhase;
+  currentVersion: string;
+  latestVersion: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  progress: number;
+  error: string;
+  checkedAt: string;
+};
+
 export type BootstrapSnapshot = {
   localDeviceName: string;
   health: HealthSnapshot;

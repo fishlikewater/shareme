@@ -128,8 +128,21 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("radio", { name: "浅色" })).toHaveAttribute("aria-checked", "false");
   });
 
-  it("有网络问题时展示提示列表", () => {
+  it("渲染传入的软件更新面板", () => {
     render(
+      <SettingsPanel
+        onSave={vi.fn()}
+        onThemeChange={vi.fn()}
+        settings={settings}
+        theme="light"
+        updatePanel={<section aria-label="软件更新">更新卡片内容</section>}
+      />,
+    );
+
+    expect(screen.getByText("更新卡片内容")).toBeInTheDocument();
+  });
+
+  it("有网络问题时展示提示列表", () => {    render(
       <SettingsPanel
         issues={["广播端口被占用", "发现服务降级"]}
         onSave={vi.fn()}

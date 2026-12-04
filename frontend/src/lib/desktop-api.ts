@@ -1,6 +1,7 @@
 import type { LocalApi } from "./api";
 import type {
   AgentEvent,
+  AppInfoSnapshot,
   BootstrapSnapshot,
   ConversationSnapshot,
   LocalFileSnapshot,
@@ -11,6 +12,7 @@ import type {
   PeerSnapshot,
   SettingsSnapshot,
   TransferSnapshot,
+  UpdateStatusSnapshot,
 } from "./types";
 
 const DESKTOP_EVENT_NAME = "shareme:event";
@@ -41,6 +43,13 @@ export type DesktopCommands = {
   MarkConversationRead: (conversationId: string) => Promise<ConversationSnapshot>;
   GetSettings: () => Promise<SettingsSnapshot>;
   UpdateSettings: (settings: SettingsSnapshot) => Promise<SettingsSnapshot>;
+  GetAppInfo?: () => Promise<AppInfoSnapshot>;
+  GetUpdateStatus?: () => Promise<UpdateStatusSnapshot>;
+  CheckForUpdate?: () => Promise<UpdateStatusSnapshot>;
+  DownloadUpdate?: () => Promise<UpdateStatusSnapshot>;
+  ApplyUpdate?: () => Promise<void>;
+  CancelUpdate?: () => Promise<boolean>;
+  OpenReleasePage?: () => Promise<void>;
   ReplayEvents?: (afterSeq: number) => Promise<AgentEvent[]>;
   UiReady?: () => Promise<void>;
 };
@@ -101,6 +110,13 @@ export function createDesktopApiClient(dependencies: DesktopApiDependencies = {}
     markConversationRead: (conversationId) => commands.MarkConversationRead(conversationId),
     getSettings: () => commands.GetSettings(),
     updateSettings: (settings) => commands.UpdateSettings(settings),
+    getAppInfo: commands.GetAppInfo ? () => commands.GetAppInfo!() : undefined,
+    getUpdateStatus: commands.GetUpdateStatus ? () => commands.GetUpdateStatus!() : undefined,
+    checkForUpdate: commands.CheckForUpdate ? () => commands.CheckForUpdate!() : undefined,
+    downloadUpdate: commands.DownloadUpdate ? () => commands.DownloadUpdate!() : undefined,
+    applyUpdate: commands.ApplyUpdate ? () => commands.ApplyUpdate!() : undefined,
+    cancelUpdate: commands.CancelUpdate ? () => commands.CancelUpdate!() : undefined,
+    openReleasePage: commands.OpenReleasePage ? () => commands.OpenReleasePage!() : undefined,
     notifyUiReady: commands.UiReady ? () => commands.UiReady!() : undefined,
     subscribeEvents({ lastEventSeq = 0, onEvent }) {
       let cursor = lastEventSeq;

@@ -42,6 +42,7 @@ func Run(assets fs.FS) error {
 		shell := newDesktopShell(app, desktopApp)
 		activeShell.Store(shell)
 		shell.createFloatball()
+		desktopApp.StartUpdateLoop(shell.applyUpdateStatus, shell.notifyUpdateAvailable)
 	})
 	app.OnShutdown(func() {
 		desktopApp.Shutdown(app.Context())

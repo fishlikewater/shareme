@@ -97,6 +97,39 @@ describe("createWails3ApiClient", () => {
       expect.objectContaining({ deviceName: "新电脑", maxAutoAcceptFileMB: 512 }),
     );
 
+    await api.getAppInfo?.();
+    expect(callByName).toHaveBeenCalledWith("shareme/backend/internal/desktopapp.DesktopApp.GetAppInfo");
+
+    await api.getUpdateStatus?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.GetUpdateStatus",
+    );
+
+    await api.checkForUpdate?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.CheckForUpdate",
+    );
+
+    await api.downloadUpdate?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.DownloadUpdate",
+    );
+
+    await api.cancelUpdate?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.CancelUpdate",
+    );
+
+    await api.applyUpdate?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.ApplyUpdate",
+    );
+
+    await api.openReleasePage?.();
+    expect(callByName).toHaveBeenCalledWith(
+      "shareme/backend/internal/desktopapp.DesktopApp.OpenReleasePage",
+    );
+
     await api.removeMessage("msg-1");
     expect(callByName).toHaveBeenCalledWith("shareme/backend/internal/desktopapp.DesktopApp.RemoveMessage", "msg-1");
 

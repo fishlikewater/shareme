@@ -1,0 +1,117 @@
+package updater
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	// DefaultAPIBase is the GitHub REST API base used for release checks.
+	DefaultAPIBase = "https://api.github.com"
+	// ReleasePageURL is the human-facing release page used as fallback link.
+	ReleasePageURL = "https://github.com/fishlikewater/shareme/releases/latest"
+
+	releaseRepoPath = "/repos/fishlikewater/shareme/releases/latest"
+	apiUserAgent    = "shareme-updater"
+	apiTimeout      = 15 * time.Second
+	maxAPIBodyBytes = 4 << 20
+)
+
+var (
+	// ErrNotModified reports that the cached ETag still matches the latest release.
+	ErrNotModified = errors.New("release not modified")
+	// ErrRateLimited reports that GitHub rejected the request because of rate limiting.
+	ErrRateLimited = errors.New("GitHub API 请求受限，请稍后再试")
+)
+
+// Asset is one downloadable file of a GitHub release.
+type Asset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+// Release is the subset of the GitHub release payload the updater needs.
+type Release struct {
+	TagName string  `json:"tag_name"`
+	Body    string  `json:"body"`
+	HTMLURL string  `json:"html_url"`
+	Assets  []Asset `json:"assets"`
+}
+
+type ClientOptions struct {
+	BaseURL    string
+	HTTPClient *http.Client
+}
+
+// Client fetches the latest release from the GitHub REST API.
+type Client struct {
+	baseURL    string
+	httpClient *http.Client
+}
+
+func NewClient(opts ClientOptions) *Client {
+	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultAPIBase()
+	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: apiTimeout}
+	}
+	return &Client{baseURL: baseURL, httpClient: httpClient}
+}
+
+func defaultAPIBase() string {
+	if value := strings.TrimRight(strings.TrimSpace(os.Getenv("SHAREME_UPDATE_API_BASE")), "/"); value != "" {
+		return value
+	}
+	return DefaultAPIBase
+}
+
+// Latest fetches the latest release. When etag matches the current release the
+// server answers 304 and Latest returns ErrNotModified with the same etag.
+func (c *Client) Latest(ctx context.Context, etag string) (Release, string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+releaseRepoPath, nil)
+	if err != nil {
+		return Release{}, "", fmt.Errorf("创建更新请求失败: %w", err)
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", apiUserAgent)
+	if etag != "" {
+		request.Header.Set("If-None-Match", etag)
+	}
+
+	response, err := c.httpClient.Do(request)
+	if err != nil {
+		return Release{}, "", fmt.Errorf("请求 GitHub Releases 失败: %w", err)
+	}
+	defer response.Body.Close()
+
+	switch response.StatusCode {
+	case http.StatusOK:
+		var release Release
+		if err := json.NewDecoder(io.LimitReader(response.Body, maxAPIBodyBytes)).Decode(&release); err != nil {
+			return Release{}, "", fmt.Errorf("解析 GitHub 响应失败: %w", err)
+		}
+		return release, response.Header.Get("ETag"), nil
+	case http.StatusNotModified:
+		return Release{}, etag, ErrNotModified
+	case http.StatusTooManyRequests:
+		return Release{}, "", ErrRateLimited
+	case http.StatusForbidden:
+		if strings.TrimSpace(response.Header.Get("X-RateLimit-Remaining")) == "0" {
+			return Release{}, "", ErrRateLimited
+		}
+		return Release{}, "", fmt.Errorf("GitHub 返回状态码 %d", response.StatusCode)
+	default:
+		return Release{}, "", fmt.Errorf("GitHub 返回状态码 %d", response.StatusCode)
+	}
+}

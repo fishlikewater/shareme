@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import type { Theme } from "../lib/theme";
 import type { SettingsSnapshot } from "../lib/types";
@@ -12,6 +12,7 @@ type SettingsPanelProps = {
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   onSave: (settings: SettingsSnapshot) => Promise<void>;
+  updatePanel?: ReactNode;
 };
 
 const themeOptions: { value: Theme; label: string }[] = [
@@ -26,6 +27,7 @@ export function SettingsPanel({
   theme,
   onThemeChange,
   onSave,
+  updatePanel,
 }: SettingsPanelProps) {
   const [deviceName, setDeviceName] = useState(settings?.deviceName ?? "");
   const [downloadDir, setDownloadDir] = useState(settings?.downloadDir ?? "");
@@ -186,6 +188,8 @@ export function SettingsPanel({
           ))}
         </div>
       </section>
+
+      {updatePanel}
 
       {issues?.length ? (
         <section className="ms-settings-card" aria-label="网络提示">

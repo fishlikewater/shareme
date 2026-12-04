@@ -18,12 +18,19 @@ echo "=== Building shareme desktop for $PLATFORM ==="
 resolve_version() {
     local v
     v="$(git -C "$PROJECT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
-    v="${v#v}"
     if [ -z "$v" ]; then
-        v="0.0.0"
+        # 浅克隆的 CI checkout 可能没有本地 tag；tag 触发的构建可用 ref 名兜底。
+        v="${GITHUB_REF_NAME:-}"
+    fi
+    v="${v#v}"
+    if ! [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        v="dev"
     fi
     echo "$v"
 }
+
+APP_VERSION="$(resolve_version)"
+VERSION_LDFLAG="-X shareme/backend/internal/buildinfo.Version=${APP_VERSION}"
 
 build_macos_icns() {
     local out="$1"
@@ -44,11 +51,15 @@ build_macos_icns() {
 assemble_macos_app() {
     local binary="$1"
     local app="$BACKEND_DIR/build/bin/shareme.app"
+    local plist_version="$APP_VERSION"
+    if [ "$plist_version" = "dev" ]; then
+        plist_version="0.0.0"
+    fi
     rm -rf "$app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$binary" "$app/Contents/MacOS/shareme"
     chmod +x "$app/Contents/MacOS/shareme"
-    sed "s/__VERSION__/$(resolve_version)/g" "$SCRIPT_DIR/darwin/Info.plist" \
+    sed "s/__VERSION__/$plist_version/g" "$SCRIPT_DIR/darwin/Info.plist" \
         > "$app/Contents/Info.plist"
     build_macos_icns "$app/Contents/Resources/Shareme.icns"
     codesign --force --deep --sign - "$app"
@@ -72,7 +83,7 @@ case "$PLATFORM" in
         (
             cd "$BACKEND_DIR"
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui" \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
                 -o build/bin/shareme.exe .
         )
 
@@ -84,7 +95,7 @@ case "$PLATFORM" in
         (
             cd "$BACKEND_DIR"
             GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui" \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
                 -o build/bin/shareme.exe .
         )
         echo "=== Build complete: backend/build/bin/shareme.exe ==="
@@ -94,7 +105,7 @@ case "$PLATFORM" in
         (
             cd "$BACKEND_DIR"
             GOOS=linux GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production gtk3" -trimpath -ldflags "-w -s" \
+                go build -tags "wails3 production gtk3" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
                 -o build/bin/shareme .
         )
         echo "=== Build complete: backend/build/bin/shareme ==="
@@ -105,7 +116,7 @@ case "$PLATFORM" in
         (
             cd "$BACKEND_DIR"
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s" \
+                go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
                 -o "$DIST_DIR/shareme-darwin-${arch}" .
         )
         assemble_macos_app "$DIST_DIR/shareme-darwin-${arch}"
@@ -116,7 +127,7 @@ case "$PLATFORM" in
             (
                 cd "$BACKEND_DIR"
                 GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                    go build -tags "wails3 production" -trimpath -ldflags "-w -s" \
+                    go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
                     -o "$DIST_DIR/shareme-darwin-${arch}" .
             )
         done

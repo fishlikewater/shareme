@@ -12,6 +12,9 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"shareme/backend/internal/buildinfo"
+	"shareme/backend/internal/updater"
 )
 
 //go:embed assets/tray.png
@@ -33,6 +36,7 @@ type desktopShell struct {
 	dataDir     string
 	main        *application.WebviewWindow
 	ball        *application.WebviewWindow
+	tray        *application.SystemTray
 	ballMode    floatballEdge
 	ballHover   atomic.Bool
 	ballClamped atomic.Bool
@@ -377,11 +381,14 @@ func (s *desktopShell) buildBallMenu() *application.ContextMenu {
 	menu.AddCheckbox("浮球置顶", true).OnClick(func(ctx *application.Context) {
 		s.ball.SetAlwaysOnTop(ctx.IsChecked())
 	})
+	menu.Add("检查更新").OnClick(func(*application.Context) {
+		s.checkForUpdateManually()
+	})
 	menu.AddSeparator()
 	menu.Add("关于").OnClick(func(*application.Context) {
 		dialog := s.app.Dialog.Info().
 			SetTitle("关于 shareme").
-			SetMessage("shareme 局域网文件与消息传输\nWails v3 桌面版")
+			SetMessage(fmt.Sprintf("shareme 局域网文件与消息传输\nWails v3 桌面版 · 版本 %s", buildinfo.Version))
 		dialog.AddButton("确定")
 		dialog.Show()
 	})
@@ -395,6 +402,7 @@ func (s *desktopShell) setupTray() {
 	tray := s.app.SystemTray.New()
 	tray.SetIcon(trayIconPNG)
 	tray.SetLabel("shareme")
+	tray.SetTooltip("shareme")
 
 	menu := application.NewMenu()
 	menu.Add("打开工作台").OnClick(func(*application.Context) {
@@ -403,9 +411,58 @@ func (s *desktopShell) setupTray() {
 	menu.Add("显示浮球").OnClick(func(*application.Context) {
 		s.showFloatball()
 	})
+	menu.Add("检查更新").OnClick(func(*application.Context) {
+		s.checkForUpdateManually()
+	})
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) {
 		s.quit()
 	})
 	tray.SetMenu(menu)
+	s.tray = tray
+}
+
+// applyUpdateStatus 由自动检查循环回调：有新版时把版本写进托盘提示。
+func (s *desktopShell) applyUpdateStatus(status updater.Status) {
+	if s.tray == nil {
+		return
+	}
+	tooltip := "shareme"
+	if status.Phase == updater.PhaseAvailable && status.LatestVersion != "" {
+		tooltip = fmt.Sprintf("shareme · %s 可更新", status.LatestVersion)
+	}
+	s.tray.SetTooltip(tooltip)
+}
+
+// notifyUpdateAvailable 每个新版本只弹一次提示；下载与安装仍由用户在设置页确认。
+func (s *desktopShell) notifyUpdateAvailable(status updater.Status) {
+	s.showInfoDialog("发现新版本", fmt.Sprintf("shareme %s 已发布，可在“设置 → 软件更新”中下载安装。", status.LatestVersion))
+}
+
+func (s *desktopShell) checkForUpdateManually() {
+	go func() {
+		status, err := s.desktopApp.CheckForUpdate()
+		if err != nil {
+			s.showInfoDialog("检查更新失败", err.Error())
+			return
+		}
+		switch status.Phase {
+		case updater.PhaseAvailable:
+			s.showInfoDialog("发现新版本", fmt.Sprintf("shareme %s 已发布，可在“设置 → 软件更新”中下载安装。", status.LatestVersion))
+		case updater.PhaseUpToDate:
+			s.showInfoDialog("检查更新", "当前已是最新版本。")
+		case updater.PhaseError:
+			s.showInfoDialog("检查更新失败", status.Error)
+		default:
+			s.showInfoDialog("检查更新", "更新状态已刷新。")
+		}
+	}()
+}
+
+func (s *desktopShell) showInfoDialog(title, message string) {
+	dialog := s.app.Dialog.Info().
+		SetTitle(title).
+		SetMessage(message)
+	dialog.AddButton("确定")
+	dialog.Show()
 }

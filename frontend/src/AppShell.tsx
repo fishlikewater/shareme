@@ -7,6 +7,7 @@ import { DevicesPanel, DeviceWorkspace } from "./components/DevicesPanel";
 import { RenameConversationDialog } from "./components/RenameConversationDialog";
 import { RenamePeerDialog } from "./components/RenamePeerDialog";
 import { SettingsPanel, SettingsSidebar } from "./components/SettingsPanel";
+import { UpdatePanel } from "./components/UpdatePanel";
 import {
   SessionsPanel,
   resolveDisplayName,
@@ -30,6 +31,7 @@ import {
   type PeerListItem,
 } from "./lib/snapshot-store";
 import type {
+  AppInfoSnapshot,
   BootstrapSnapshot,
   ConversationSnapshot,
   LocalFileSnapshot,
@@ -39,6 +41,7 @@ import type {
   PeerSnapshot,
   SettingsSnapshot,
   TransferSnapshot,
+  UpdateStatusSnapshot,
 } from "./lib/types";
 
 type AppProps = {
@@ -96,6 +99,10 @@ export default function AppShell({ api }: AppProps) {
   const [selectedPairingPeerId, setSelectedPairingPeerId] = useState<string>();
   const [generalSettings, setGeneralSettings] = useState<SettingsSnapshot>();
   const [settingsLoading, setSettingsLoading] = useState(true);
+  const [appInfo, setAppInfo] = useState<AppInfoSnapshot>();
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusSnapshot>();
+  const [applyConfirmOpen, setApplyConfirmOpen] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
   const [renamePeerTarget, setRenamePeerTarget] = useState<PeerListItem>();
   const [renameConversationTarget, setRenameConversationTarget] = useState<ConversationListItem>();
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
@@ -186,6 +193,49 @@ export default function AppShell({ api }: AppProps) {
       cancelled = true;
     };
   }, [resolvedApi]);
+
+  useEffect(() => {
+    const getAppInfo = resolvedApi.getAppInfo;
+    const getUpdateStatus = resolvedApi.getUpdateStatus;
+    if (!getAppInfo || !getUpdateStatus) {
+      return;
+    }
+    let cancelled = false;
+    getAppInfo()
+      .then((info) => {
+        if (!cancelled) {
+          setAppInfo(info);
+        }
+      })
+      .catch(() => undefined);
+    getUpdateStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setUpdateStatus(status);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedApi]);
+
+  const updatePhase = updateStatus?.phase;
+  useEffect(() => {
+    const getUpdateStatus = resolvedApi.getUpdateStatus;
+    if (updatePhase !== "downloading" || !getUpdateStatus) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      getUpdateStatus()
+        .then((status) => setUpdateStatus(status))
+        .catch(() => undefined);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [resolvedApi, updatePhase]);
+
+  const updateSupported =
+    typeof resolvedApi.getAppInfo === "function" && typeof resolvedApi.getUpdateStatus === "function";
 
   const history = useConversationHistory({
     api: resolvedApi,
@@ -496,6 +546,88 @@ export default function AppShell({ api }: AppProps) {
     );
   }
 
+  async function handleCheckUpdate() {
+    if (!resolvedApi.checkForUpdate) {
+      return;
+    }
+    setCommandError(undefined);
+    setUpdateStatus((current) =>
+      current ? { ...current, phase: "checking", error: "" } : current,
+    );
+    try {
+      setUpdateStatus(await resolvedApi.checkForUpdate());
+    } catch (error) {
+      const refreshed = await resolvedApi.getUpdateStatus?.().catch(() => undefined);
+      if (refreshed) {
+        setUpdateStatus(refreshed);
+      } else {
+        setCommandError(error instanceof Error ? error.message : "检查更新失败");
+      }
+    }
+  }
+
+  async function handleDownloadUpdate() {
+    if (!resolvedApi.downloadUpdate) {
+      return;
+    }
+    setCommandError(undefined);
+    setUpdateStatus((current) =>
+      current ? { ...current, phase: "downloading", progress: 0, error: "" } : current,
+    );
+    try {
+      setUpdateStatus(await resolvedApi.downloadUpdate());
+    } catch (error) {
+      const refreshed = await resolvedApi.getUpdateStatus?.().catch(() => undefined);
+      if (refreshed) {
+        setUpdateStatus(refreshed);
+        if (refreshed.phase === "error" && refreshed.error) {
+          setCommandError(refreshed.error);
+        }
+      } else {
+        setCommandError(error instanceof Error ? error.message : "下载更新失败");
+      }
+    }
+  }
+
+  async function handleCancelUpdate() {
+    if (!resolvedApi.cancelUpdate || !resolvedApi.getUpdateStatus) {
+      return;
+    }
+    try {
+      await resolvedApi.cancelUpdate();
+      setUpdateStatus(await resolvedApi.getUpdateStatus());
+    } catch {
+      // 取消请求失败时保留下载状态，等待下载自行结束。
+    }
+  }
+
+  async function handleApplyUpdate() {
+    if (!resolvedApi.applyUpdate) {
+      return;
+    }
+    setCommandError(undefined);
+    setApplyBusy(true);
+    try {
+      await resolvedApi.applyUpdate();
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "启动更新助手失败");
+      setApplyConfirmOpen(false);
+    } finally {
+      setApplyBusy(false);
+    }
+  }
+
+  async function handleOpenReleasePage() {
+    if (!resolvedApi.openReleasePage) {
+      return;
+    }
+    try {
+      await resolvedApi.openReleasePage();
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : "打开发布页面失败");
+    }
+  }
+
   async function handleTogglePinPeer(peer: PeerListItem) {
     setCommandError(undefined);
     try {
@@ -718,6 +850,26 @@ export default function AppShell({ api }: AppProps) {
         settings={generalSettings}
         settingsLoading={settingsLoading}
         theme={theme}
+        updatePanel={
+          <UpdatePanel
+            appInfo={appInfo}
+            onApply={() => setApplyConfirmOpen(true)}
+            onCancel={() => {
+              void handleCancelUpdate();
+            }}
+            onCheck={() => {
+              void handleCheckUpdate();
+            }}
+            onDownload={() => {
+              void handleDownloadUpdate();
+            }}
+            onOpenRelease={() => {
+              void handleOpenReleasePage();
+            }}
+            status={updateStatus}
+            supported={updateSupported}
+          />
+        }
       />
     );
   } else {
@@ -851,6 +1003,27 @@ export default function AppShell({ api }: AppProps) {
           onConfirm={(name) => {
             void handleRenameConversationConfirm(name);
           }}
+        />
+      ) : null}
+
+      {applyConfirmOpen ? (
+        <ConfirmDialog
+          busy={applyBusy}
+          confirmLabel="退出并安装"
+          description={
+            updateStatus?.latestVersion
+              ? `shareme 将退出，由更新助手替换为 ${updateStatus.latestVersion} 并重新启动。`
+              : "shareme 将退出，由更新助手替换当前版本并重新启动。"
+          }
+          onCancel={() => {
+            if (!applyBusy) {
+              setApplyConfirmOpen(false);
+            }
+          }}
+          onConfirm={() => {
+            void handleApplyUpdate();
+          }}
+          title="安装更新"
         />
       ) : null}
     </>

@@ -161,6 +161,45 @@ bash ./scripts/build.sh --platform linux/amd64
 - 标签触发时自动创建 GitHub Release；手动触发只上传构建产物
 - Windows 使用 `scripts/build.ps1 -Platform <platform>`，macOS/Linux 使用 `scripts/build.sh --platform <platform>`
 
+## 在线更新
+
+桌面版内置在线更新：从 GitHub Releases 检查新版本，应用内下载产物并校验 SHA256，用户确认后由更新助手替换当前安装并重启。
+
+### 版本注入
+
+`scripts/build-desktop.ps1` 与 `scripts/build-desktop.sh` 在构建时把版本写入 `buildinfo.Version`：优先使用当前 git 标签（去掉 `v` 前缀，如 `v0.0.3` → `0.0.3`），无标签时为 `dev`。验证：
+
+```powershell
+backend\build\bin\shareme.exe --version
+```
+
+构建使用 `-trimpath`，Go 按设计不把 `-ldflags` 记录进二进制元数据（[go.dev/issue/52372](https://go.dev/issue/52372)），因此请用 `--version` 而不是 `go version -m` 验证版本。
+
+### 更新流程
+
+1. 启动 10 秒后自动检查一次，之后按 24 小时节流；托盘/浮球菜单的「检查更新」与「设置 → 软件更新 → 检查更新」可随时手动检查。
+2. 检查请求 `https://api.github.com/repos/fishlikewater/shareme/releases/latest`，按语义化版本与当前版本比较；有新版时展示版本号、发布说明与 Release 链接。
+3. 按平台选择固定命名产物下载：
+
+| 平台 | 产物 |
+|------|------|
+| Windows amd64 / arm64 | `shareme-windows-amd64.zip` / `shareme-windows-arm64.zip` |
+| macOS | `shareme-darwin-universal.zip`（`.app` 整包） |
+| Linux amd64 / arm64 | `shareme-linux-amd64.tar.gz` / `shareme-linux-arm64.tar.gz` |
+
+4. 下载完成后用 Release 中的 `SHA256SUMS` 校验所选产物；校验失败或缺少 `SHA256SUMS` 时拒绝安装。
+5. 用户确认「退出并安装」后，应用以新包内二进制启动更新助手；主进程退出后助手替换安装目录（Windows 单 exe、macOS `.app` 整包、Linux 二进制）并重新启动。助手日志写入数据目录 `logs/update.log`。
+
+### 发布流水线要求
+
+`.github/workflows/release.yml` 在发布前对 `release-assets/` 生成 `SHA256SUMS`（`sha256sum * > SHA256SUMS`），并随既有 `release-assets/*` glob 一并上传；发布资产命名与平台矩阵保持不变。发布 tag（如 `v0.1.0`）需与构建注入版本一致，用户端的语义化版本比较才能正确识别新版。
+
+### 手动回退
+
+- 安装目录不可写（如系统级安装、只读目录）时，应用给出明确错误并提供「打开发布页面」按钮；旧版本保持可用，可从 Release 页面手动下载对应产物覆盖安装。
+- 替换失败时更新助手保留旧版本：Windows/Linux 先写目标目录临时文件再重命名，macOS 使用整包备份并在失败时回滚。
+- 排查更新失败时先看 `logs/update.log` 与设置页错误提示，详见[运行数据与排查](runtime-and-troubleshooting.md)。
+
 ## 验证
 
 当前仓库的自动化验证入口：

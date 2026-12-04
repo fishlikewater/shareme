@@ -15,6 +15,7 @@ import (
 	"shareme/backend/internal/compose"
 	"shareme/backend/internal/config"
 	"shareme/backend/internal/desktop"
+	"shareme/backend/internal/updater"
 )
 
 type DesktopApp struct {
@@ -31,6 +32,10 @@ type DesktopApp struct {
 	watching    bool
 	uiReadyOnce sync.Once
 	uiReadyErr  error
+
+	updaterMu       sync.Mutex
+	updaterSvc      *updater.Service
+	updaterListener func(updater.Status)
 }
 
 type desktopProcess interface {

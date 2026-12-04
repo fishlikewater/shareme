@@ -2,6 +2,7 @@ import type { LocalApi } from "./api";
 import { createDesktopApiClient } from "./desktop-api";
 import type {
   AgentEvent,
+  AppInfoSnapshot,
   BootstrapSnapshot,
   ConversationSnapshot,
   LocalFileSnapshot,
@@ -12,6 +13,7 @@ import type {
   PeerSnapshot,
   SettingsSnapshot,
   TransferSnapshot,
+  UpdateStatusSnapshot,
 } from "./types";
 
 // Wails v3 以 "<Go 包导入路径>.<类型名>.<方法名>" 注册绑定方法。
@@ -80,6 +82,13 @@ export function createWails3ApiClient(runtime: Wails3Runtime = requireWails3Runt
         call<ConversationSnapshot>("MarkConversationRead", conversationId),
       GetSettings: () => call<SettingsSnapshot>("GetSettings"),
       UpdateSettings: (settings) => call<SettingsSnapshot>("UpdateSettings", settings),
+      GetAppInfo: () => call<AppInfoSnapshot>("GetAppInfo"),
+      GetUpdateStatus: () => call<UpdateStatusSnapshot>("GetUpdateStatus"),
+      CheckForUpdate: () => call<UpdateStatusSnapshot>("CheckForUpdate"),
+      DownloadUpdate: () => call<UpdateStatusSnapshot>("DownloadUpdate"),
+      ApplyUpdate: () => call<void>("ApplyUpdate"),
+      CancelUpdate: () => call<boolean>("CancelUpdate"),
+      OpenReleasePage: () => call<void>("OpenReleasePage"),
       ReplayEvents: (afterSeq) => call<AgentEvent[]>("ReplayEvents", afterSeq),
       UiReady: () => call<void>("UiReady"),
     },

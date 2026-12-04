@@ -3,6 +3,7 @@ import { createLocalhostApiClient } from "./localhost-api";
 import { createWails3ApiClient, hasWails3Bindings } from "./wails3-api";
 import type {
   AgentEvent,
+  AppInfoSnapshot,
   BootstrapSnapshot,
   ConversationSnapshot,
   LocalFileSnapshot,
@@ -13,6 +14,7 @@ import type {
   PeerSnapshot,
   SettingsSnapshot,
   TransferSnapshot,
+  UpdateStatusSnapshot,
 } from "./types";
 
 export interface EventSubscription {
@@ -46,6 +48,13 @@ export interface LocalApi {
   markConversationRead: (conversationId: string) => Promise<ConversationSnapshot>;
   getSettings: () => Promise<SettingsSnapshot>;
   updateSettings: (settings: SettingsSnapshot) => Promise<SettingsSnapshot>;
+  getAppInfo?: () => Promise<AppInfoSnapshot>;
+  getUpdateStatus?: () => Promise<UpdateStatusSnapshot>;
+  checkForUpdate?: () => Promise<UpdateStatusSnapshot>;
+  downloadUpdate?: () => Promise<UpdateStatusSnapshot>;
+  applyUpdate?: () => Promise<void>;
+  cancelUpdate?: () => Promise<boolean>;
+  openReleasePage?: () => Promise<void>;
   subscribeEvents: (options: {
     lastEventSeq?: number;
     onEvent: (event: AgentEvent) => void;

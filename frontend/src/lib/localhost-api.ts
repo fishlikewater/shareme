@@ -1,6 +1,7 @@
 import type { LocalApi } from "./api";
 import type {
   AgentEvent,
+  AppInfoSnapshot,
   BootstrapSnapshot,
   ConversationSnapshot,
   LocalFileSnapshot,
@@ -11,6 +12,7 @@ import type {
   PeerSnapshot,
   SettingsSnapshot,
   TransferSnapshot,
+  UpdateStatusSnapshot,
 } from "./types";
 
 type LocalhostApiDependencies = {
@@ -131,6 +133,13 @@ export function createLocalhostApiClient(dependencies: LocalhostApiDependencies 
         method: "POST",
         body: JSON.stringify(settings),
       }),
+    getAppInfo: () => Promise.resolve<AppInfoSnapshot>({ version: "web" }),
+    getUpdateStatus: () => Promise.resolve(unsupportedUpdateStatus()),
+    checkForUpdate: () => Promise.resolve(unsupportedUpdateStatus()),
+    downloadUpdate: () => Promise.resolve(unsupportedUpdateStatus()),
+    applyUpdate: () => Promise.reject(new Error("在线更新仅在桌面版可用")),
+    cancelUpdate: () => Promise.resolve(false),
+    openReleasePage: () => Promise.reject(new Error("在线更新仅在桌面版可用")),
     searchMessages: (conversationId, query) =>
       requestJson<MessageSearchPage>(
         fetchFn,
@@ -197,6 +206,19 @@ function resolveOrigin(origin?: string): string {
     throw new Error("localhost api origin not available");
   }
   return window.location.origin;
+}
+
+function unsupportedUpdateStatus(): UpdateStatusSnapshot {
+  return {
+    phase: "unsupported",
+    currentVersion: "",
+    latestVersion: "",
+    releaseNotes: "",
+    releaseUrl: "",
+    progress: 0,
+    error: "",
+    checkedAt: "",
+  };
 }
 
 async function requestJson<T>(

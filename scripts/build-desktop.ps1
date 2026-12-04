@@ -20,7 +20,21 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectDir = Resolve-Path "$ScriptDir/.."
 $BackendDir = "$ProjectDir/backend"
 
-Write-Host "=== Building shareme desktop for $Platform ==="
+function Resolve-Version {
+    $tag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
+        # 浅克隆的 CI checkout 可能没有本地 tag；tag 触发的构建可用 ref 名兜底。
+        $tag = $env:GITHUB_REF_NAME
+    }
+    if ([string]::IsNullOrWhiteSpace($tag) -or $tag.Trim() -notmatch '^v?[0-9]') {
+        return "dev"
+    }
+    return ($tag.Trim() -replace '^v', '')
+}
+
+$Version = Resolve-Version
+
+Write-Host "=== Building shareme desktop for $Platform (version $Version) ==="
 
 if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
     $Arch = if ($Platform -eq "windows/amd64") { "amd64" } else { "arm64" }
@@ -50,7 +64,7 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
         $env:GOTOOLCHAIN = "auto"
         $env:GOOS = "windows"
         $env:GOARCH = $Arch
-        & go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui" -o "build/bin/shareme.exe" .
+        & go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui -X shareme/backend/internal/buildinfo.Version=$Version" -o "build/bin/shareme.exe" .
         if ($LASTEXITCODE -ne 0) {
             throw "wails v3 build failed (exit code $LASTEXITCODE)"
         }

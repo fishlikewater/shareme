@@ -210,6 +210,14 @@
     background: #9aa4b8;
     box-shadow: none;
     transition: background 160ms ease, filter 160ms ease;
+    /* 吸附瞬间高亮脉冲，提示条的位置 */
+    animation: bar-appear 600ms ease-out;
+  }
+  /* 空闲态灰色条与壁纸融为一体，持续亮度呼吸保持可发现；用亮度而非透明度，
+     Windows 实心窗口下同样可见 */
+  html[data-mode="vbar"] #ball[data-state="idle"],
+  html[data-mode="hbar"] #ball[data-state="idle"] {
+    animation: bar-appear 600ms ease-out, bar-breathe 3.2s ease-in-out 600ms infinite;
   }
   html[data-mode="vbar"] #ball .halo,
   html[data-mode="vbar"] #ball .ripple,
@@ -251,6 +259,14 @@
     0%, 100% { filter: brightness(1); }
     50%      { filter: brightness(.55); }
   }
+  @keyframes bar-appear {
+    0%   { filter: brightness(1.8); }
+    100% { filter: brightness(1); }
+  }
+  @keyframes bar-breathe {
+    0%, 100% { filter: brightness(1); }
+    50%      { filter: brightness(1.5); }
+  }
   /* Windows 实心窗口：细条形态下页面为整窗补同色底，抗锯齿边缘不露窗口底色 */
   html[data-solid="1"][data-mode="vbar"] body,
   html[data-solid="1"][data-mode="hbar"] body {
@@ -271,7 +287,11 @@
   @media (prefers-reduced-motion: reduce) {
     .halo, #ball.pulse, #ball[data-state="transfer"] .status-dot,
     html[data-mode="vbar"] #ball[data-state="transfer"],
-    html[data-mode="hbar"] #ball[data-state="transfer"] { animation: none; }
+    html[data-mode="hbar"] #ball[data-state="transfer"],
+    html[data-mode="vbar"] #ball,
+    html[data-mode="hbar"] #ball,
+    html[data-mode="vbar"] #ball[data-state="idle"],
+    html[data-mode="hbar"] #ball[data-state="idle"] { animation: none; }
     #ball { transition: none; }
   }
 </style>

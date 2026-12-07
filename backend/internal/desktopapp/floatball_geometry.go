@@ -15,8 +15,10 @@ const (
 	floatballEdgeRight floatballEdge = "right"
 	floatballEdgeTop   floatballEdge = "top"
 
-	floatballBarThickness      = 8
-	floatballBarHoverThickness = 16
+	// 吸附条默认 12px：8px 的灰色细条与壁纸几乎融为一体，用户容易「丢失」
+	// 浮球；悬停加粗到 18px 提供可抓取反馈。
+	floatballBarThickness      = 12
+	floatballBarHoverThickness = 18
 )
 
 func normalizeFloatballEdge(value string) floatballEdge {

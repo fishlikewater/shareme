@@ -80,9 +80,9 @@ func TestFloatballEdgeSize(t *testing.T) {
 		wantH int
 	}{
 		{name: "圆球", edge: floatballEdgeNone, wantW: 72, wantH: 72},
-		{name: "左竖条", edge: floatballEdgeLeft, wantW: 8, wantH: 72},
-		{name: "右竖条", edge: floatballEdgeRight, wantW: 8, wantH: 72},
-		{name: "上横条", edge: floatballEdgeTop, wantW: 72, wantH: 8},
+		{name: "左竖条", edge: floatballEdgeLeft, wantW: 12, wantH: 72},
+		{name: "右竖条", edge: floatballEdgeRight, wantW: 12, wantH: 72},
+		{name: "上横条", edge: floatballEdgeTop, wantW: 72, wantH: 12},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -102,9 +102,9 @@ func TestFloatballBarSize(t *testing.T) {
 		wantW     int
 		wantH     int
 	}{
-		{name: "左竖条悬停厚度", edge: floatballEdgeLeft, thickness: floatballBarHoverThickness, wantW: 16, wantH: 72},
-		{name: "右竖条悬停厚度", edge: floatballEdgeRight, thickness: floatballBarHoverThickness, wantW: 16, wantH: 72},
-		{name: "上横条悬停厚度", edge: floatballEdgeTop, thickness: floatballBarHoverThickness, wantW: 72, wantH: 16},
+		{name: "左竖条悬停厚度", edge: floatballEdgeLeft, thickness: floatballBarHoverThickness, wantW: 18, wantH: 72},
+		{name: "右竖条悬停厚度", edge: floatballEdgeRight, thickness: floatballBarHoverThickness, wantW: 18, wantH: 72},
+		{name: "上横条悬停厚度", edge: floatballEdgeTop, thickness: floatballBarHoverThickness, wantW: 72, wantH: 18},
 		{name: "圆球忽略厚度", edge: floatballEdgeNone, thickness: floatballBarHoverThickness, wantW: 72, wantH: 72},
 	}
 	for _, test := range tests {
@@ -129,8 +129,8 @@ func TestDockedPosition(t *testing.T) {
 	}{
 		{name: "左竖条贴左边", edge: floatballEdgeLeft, x: 5, y: 500, wantX: 8, wantY: 500},
 		{name: "左竖条纵向钳制", edge: floatballEdgeLeft, x: 5, y: 2000, wantX: 8, wantY: 968},
-		{name: "右竖条贴右边", edge: floatballEdgeRight, x: 1900, y: 500, wantX: 1904, wantY: 500},
-		{name: "右竖条纵向钳制", edge: floatballEdgeRight, x: 1900, y: -30, wantX: 1904, wantY: 0},
+		{name: "右竖条贴右边", edge: floatballEdgeRight, x: 1900, y: 500, wantX: 1900, wantY: 500},
+		{name: "右竖条纵向钳制", edge: floatballEdgeRight, x: 1900, y: -30, wantX: 1900, wantY: 0},
 		{name: "上横条贴顶边", edge: floatballEdgeTop, x: 1000, y: 5, wantX: 1000, wantY: 8},
 		{name: "上横条横向钳制", edge: floatballEdgeTop, x: 1910, y: 5, wantX: 1848, wantY: 8},
 		{name: "未吸附保持原位", edge: floatballEdgeNone, x: 1000, y: 500, wantX: 1000, wantY: 500},
@@ -188,13 +188,13 @@ func TestRestoreFloatballPositionWithBarSize(t *testing.T) {
 	areas := []floatballWorkArea{primaryWorkArea}
 
 	leftW, leftH := floatballEdgeSize(floatballEdgeLeft, floatballSizeForTest)
-	if x, y := restoreFloatballPosition(floatballState{X: 5000, Y: 5000}, leftW, leftH, areas); x != 1912 || y != 968 {
-		t.Fatalf("left bar restore = (%d, %d), want (1912, 968)", x, y)
+	if x, y := restoreFloatballPosition(floatballState{X: 5000, Y: 5000}, leftW, leftH, areas); x != 1908 || y != 968 {
+		t.Fatalf("left bar restore = (%d, %d), want (1908, 968)", x, y)
 	}
 
 	topW, topH := floatballEdgeSize(floatballEdgeTop, floatballSizeForTest)
-	if x, y := restoreFloatballPosition(floatballState{X: 5000, Y: 5000}, topW, topH, areas); x != 1848 || y != 1032 {
-		t.Fatalf("top bar restore = (%d, %d), want (1848, 1032)", x, y)
+	if x, y := restoreFloatballPosition(floatballState{X: 5000, Y: 5000}, topW, topH, areas); x != 1848 || y != 1028 {
+		t.Fatalf("top bar restore = (%d, %d), want (1848, 1028)", x, y)
 	}
 }
 

@@ -1,0 +1,97 @@
+name: macOS Bridge Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge-smoke:
+    name: Build and probe shareme on macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build macOS app (universal)
+        run: bash ./scripts/build-desktop.sh darwin/universal
+
+      - name: Launch app and wait for UI-ready marker
+        env:
+          SMOKE_TIMEOUT_SECONDS: "120"
+        run: |
+          set -euo pipefail
+          app_bin="dist/bin/shareme.app/Contents/MacOS/shareme"
+          marker="$RUNNER_TEMP/ui-ready.txt"
+          log="$RUNNER_TEMP/app.log"
+          rm -f "$marker"
+          SHAREME_UI_READY_MARKER="$marker" "$app_bin" >"$log" 2>&1 &
+          app_pid=$!
+          echo "shareme pid: $app_pid"
+          outcome="timeout"
+          deadline=$((SECONDS + SMOKE_TIMEOUT_SECONDS))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if [ -s "$marker" ]; then
+              outcome="ready"
+              break
+            fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              outcome="exited"
+              break
+            fi
+            sleep 2
+          done
+          kill "$app_pid" 2>/dev/null || true
+          wait "$app_pid" 2>/dev/null || true
+          echo "=== outcome: $outcome ==="
+          echo "=== app.log ==="
+          cat "$log" || true
+          if [ "$outcome" = "ready" ]; then
+            echo "UI_READY_OK"
+            cat "$marker"
+            exit 0
+          fi
+          echo "UI_READY_FAILED ($outcome)"
+          exit 1
+
+      - name: Capture macOS unified log
+        if: always()
+        run: |
+          {
+            sw_vers
+            uname -m
+            log show --style compact --last 10m --predicate 'process == "shareme"'
+          } > "$RUNNER_TEMP/unified.log" 2>&1 || true
+
+      - name: Capture screen
+        if: always()
+        run: |
+          screencapture -x "$RUNNER_TEMP/screen.png" || true
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-bridge-smoke
+          path: |
+            ${{ runner.temp }}/app.log
+            ${{ runner.temp }}/ui-ready.txt
+            ${{ runner.temp }}/unified.log
+            ${{ runner.temp }}/screen.png
+          if-no-files-found: warn
+          retention-days: 14

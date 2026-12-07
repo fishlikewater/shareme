@@ -141,3 +141,12 @@ func restoreFloatballPosition(state floatballState, width, height int, areas []f
 func pointInWorkArea(x, y int, area floatballWorkArea) bool {
 	return x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height
 }
+
+func workAreaContaining(x, y int, areas []floatballWorkArea) (floatballWorkArea, bool) {
+	for _, area := range areas {
+		if pointInWorkArea(x, y, area) {
+			return area, true
+		}
+	}
+	return floatballWorkArea{}, false
+}

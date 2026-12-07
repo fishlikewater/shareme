@@ -6,6 +6,42 @@ var primaryWorkArea = floatballWorkArea{X: 0, Y: 0, Width: 1920, Height: 1040}
 
 const floatballSizeForTest = 72
 
+func TestWorkAreaContaining(t *testing.T) {
+	left := floatballWorkArea{X: 0, Y: 0, Width: 1920, Height: 1040}
+	right := floatballWorkArea{X: 1920, Y: 0, Width: 2560, Height: 1400}
+	areas := []floatballWorkArea{left, right}
+	gapAreas := []floatballWorkArea{
+		{X: 0, Y: 0, Width: 100, Height: 100},
+		{X: 200, Y: 0, Width: 100, Height: 100},
+	}
+
+	tests := []struct {
+		name     string
+		x        int
+		y        int
+		areas    []floatballWorkArea
+		wantArea floatballWorkArea
+		wantOK   bool
+	}{
+		{name: "左侧屏幕中心命中", x: 960, y: 520, areas: areas, wantArea: left, wantOK: true},
+		{name: "右侧屏幕中心命中", x: 3200, y: 700, areas: areas, wantArea: right, wantOK: true},
+		{name: "屏幕间隙不命中", x: 150, y: 50, areas: gapAreas, wantOK: false},
+		{name: "右边界半开区间不命中", x: 1920 + 2560, y: 100, areas: areas, wantOK: false},
+		{name: "下边界半开区间不命中", x: 100, y: 1040, areas: areas, wantOK: false},
+		{name: "共享边界归后一个屏幕", x: 1920, y: 100, areas: areas, wantArea: right, wantOK: true},
+		{name: "空列表不命中", x: 0, y: 0, areas: nil, wantOK: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			area, ok := workAreaContaining(test.x, test.y, test.areas)
+			if ok != test.wantOK || (ok && area != test.wantArea) {
+				t.Fatalf("workAreaContaining(%d, %d) = (%+v, %v), want (%+v, %v)",
+					test.x, test.y, area, ok, test.wantArea, test.wantOK)
+			}
+		})
+	}
+}
+
 func TestDockEdgeAt(t *testing.T) {
 	tests := []struct {
 		name     string

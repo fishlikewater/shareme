@@ -190,13 +190,11 @@ func (s *desktopShell) clampFloatballOnShow() {
 func (s *desktopShell) onDragEnd() {
 	x, y := s.ball.Position()
 
-	screen, err := s.ball.GetScreen()
-	if err != nil || screen == nil {
+	area, ok := s.floatballWorkAreaAt(x, y)
+	if !ok {
 		s.saveFloatballPosition(x, y, s.ballMode)
 		return
 	}
-
-	area := toFloatballWorkArea(screen.WorkArea)
 	x, y = clampPositionToArea(x, y, floatballSize, floatballSize, area)
 	edge, snapped := dockEdgeAt(x, y, floatballSize, floatballSize, area, floatballSnapThreshold)
 	if snapped {
@@ -217,6 +215,25 @@ func (s *desktopShell) onDragEnd() {
 	if previousMode != floatballEdgeNone {
 		s.emitFloatballMode(floatballEdgeNone)
 	}
+}
+
+// floatballWorkAreaAt 返回浮球中心点所在屏幕的工作区。统一优先使用
+// Screen.GetAll() 的 workarea 口径：Linux/GTK3 上 GetScreen() 返回整屏
+// 几何（含面板区），只有 GetAll() 排除了面板与任务栏；找不到时回退
+// GetScreen()，两者都不可用则报告失败，由调用方保存位置后返回。
+func (s *desktopShell) floatballWorkAreaAt(x, y int) (floatballWorkArea, bool) {
+	screens := s.app.Screen.GetAll()
+	areas := make([]floatballWorkArea, 0, len(screens))
+	for _, screen := range screens {
+		areas = append(areas, toFloatballWorkArea(screen.WorkArea))
+	}
+	if area, ok := workAreaContaining(x+floatballSize/2, y+floatballSize/2, areas); ok {
+		return area, true
+	}
+	if screen, err := s.ball.GetScreen(); err == nil && screen != nil {
+		return toFloatballWorkArea(screen.WorkArea), true
+	}
+	return floatballWorkArea{}, false
 }
 
 // dockFloatball 把浮球窗口变形为细条并吸附到指定边缘：先调整窗口尺寸，

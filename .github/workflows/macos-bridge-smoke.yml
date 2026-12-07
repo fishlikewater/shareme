@@ -28,6 +28,10 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
+      - name: Test darwin floatball window options
+        run: go test -tags "wails3 private_mac_apis" ./internal/desktopapp -run TestApplyFloatballPlatformOptionsDarwin
+        working-directory: backend
+
       - name: Build macOS app (universal)
         run: bash ./scripts/build-desktop.sh darwin/universal
 

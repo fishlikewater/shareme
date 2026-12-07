@@ -12,6 +12,10 @@
 - `SHAREME_DISCOVERY_BROADCAST_ADDR` 可显式指定广播目标，用于多网卡或特殊网络环境。
 - `SHAREME_DISCOVERY_LISTEN_ADDR` 控制监听地址，默认为 `:19091`。
 
+## macOS 本地网络权限
+
+macOS 15 起，UDP 广播与局域网连接受「本地网络」隐私权限管控，首次使用需在弹窗中允许；未授权时发现与配对静默失败。排查方式见[运行数据与排查](runtime-and-troubleshooting.zh-CN.md#macos-局域网权限排查)。
+
 ## 手动添加
 
 广播不可达时，在设备列表输入 `IP[:端口]` 添加设备。桌面应用先请求对端 `/peer/identity` 校验协议版本与身份，校验通过后登记为可达设备，端口缺省为 `19090`。

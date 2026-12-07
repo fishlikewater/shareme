@@ -59,6 +59,15 @@ A desktop shell startup failure does not exit silently:
 - Double-clicking again while an instance is running does not start a second instance: the second process exits immediately and the existing workbench window is shown and brought to front.
 - Windows depends on the Microsoft Edge WebView2 Runtime; WebView2 user data is fixed at `%LOCALAPPDATA%\shareme\webview2` and is not written to the roaming directory.
 
+## macOS local network permission
+
+macOS 15 introduced Local Network privacy: sending and receiving UDP broadcasts and opening connections to local network addresses all require authorization — exactly the operations device discovery and pairing rely on. Without authorization the traffic is silently dropped, showing up as an empty device list or pairing that never responds:
+
+- The system shows an authorization prompt the first time an app accesses the local network; choose "Allow". If the prompt never appears, enable shareme manually under "System Settings → Privacy & Security → Local Network".
+- If authorization behaves oddly after an app update, toggle shareme off and back on in that list, or run `tccutil reset LocalNetwork com.shareme.desktop` to reset it to undetermined (the prompt reappears on the next access).
+- When the system firewall is enabled, the first inbound connection prompts "Do you want the application shareme to accept incoming network connections?"; choose "Allow". If the prompt was missed, allow shareme in the firewall options under "System Settings → Network → Firewall".
+- Running the binary directly from a terminal (including `go run`) is exempt from Local Network privacy, which is useful for comparison: discovery working in the terminal but not in the .app points to an authorization issue.
+
 ## Online update troubleshooting
 
 - Update helper log: `<data dir>/logs/update.log` (default `~/.shareme/logs/update.log`), recording waiting for the old process to exit, running the installer/replacing files, restarting, and failure reasons. The Windows installer log is `installer.log` in the same directory, showing per-file results of the silent install.

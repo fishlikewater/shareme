@@ -12,6 +12,10 @@ This document explains how devices on the LAN discover each other, are added man
 - `SHAREME_DISCOVERY_BROADCAST_ADDR` explicitly specifies the broadcast target, for multi-interface or special network environments.
 - `SHAREME_DISCOVERY_LISTEN_ADDR` controls the listen address, defaulting to `:19091`.
 
+## macOS local network permission
+
+Since macOS 15, UDP broadcasts and LAN connections are gated by Local Network privacy; the first use requires allowing the prompt, and without authorization discovery and pairing fail silently. See [runtime data and troubleshooting](runtime-and-troubleshooting.md#macos-local-network-permission) for how to investigate.
+
 ## Manual add
 
 When broadcast is unreachable, enter `IP[:port]` in the device list to add a device. The desktop app first requests `/peer/identity` from the peer to verify the protocol version and identity; after verification the device is registered as reachable, with the port defaulting to `19090`.

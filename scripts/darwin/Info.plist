@@ -26,5 +26,7 @@
 	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>shareme 需要访问本地网络，以发现附近的设备并完成配对、消息与文件传输。</string>
 </dict>
 </plist>

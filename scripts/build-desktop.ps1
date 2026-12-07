@@ -39,8 +39,6 @@ Write-Host "=== Building shareme desktop for $Platform (version $Version) ==="
 if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
     $Arch = if ($Platform -eq "windows/amd64") { "amd64" } else { "arm64" }
     $FrontendDir = "$ProjectDir/frontend"
-    $SysoSource = "$ScriptDir/windows/rsrc_windows_amd64.syso"
-    $SysoTarget = "$BackendDir/cmd/shareme/rsrc_windows_amd64.syso"
 
     if (-not (Test-Path "$FrontendDir/node_modules")) {
         & npm --prefix $FrontendDir ci
@@ -59,9 +57,6 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
     }
 
     New-Item -ItemType Directory -Force -Path "$ProjectDir/dist/bin" | Out-Null
-    if ($Arch -eq "amd64") {
-        Copy-Item -Force $SysoSource $SysoTarget
-    }
 
     Push-Location $BackendDir
     try {
@@ -74,9 +69,6 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
         }
     } finally {
         Pop-Location
-        if ($Arch -eq "amd64") {
-            Remove-Item -Force -ErrorAction SilentlyContinue $SysoTarget
-        }
     }
 
     Write-Host "=== Build complete: dist\bin\shareme.exe ==="

@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform w
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform windows/arm64
 ```
 
-`windows/amd64` 会先构建前端 `dist`，临时复制 `scripts/windows/rsrc_windows_amd64.syso`（PerMonitorV2 DPI 清单）到后端目录，执行 `go build -tags "wails3 production"`，结束后自动移除临时 syso；arm64 不复制该 syso。
+`windows/amd64` 会先构建前端 `dist`，随后执行 `go build -tags "wails3 production"`；PerMonitorV2 DPI 清单资源（`backend/cmd/shareme/rsrc_windows_amd64.syso`）在 windows/amd64 构建时自动链接，其他平台按文件名后缀自动忽略。
 
 产物：
 

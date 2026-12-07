@@ -80,20 +80,12 @@ mkdir -p "$DIST_DIR/bin"
 
 case "$PLATFORM" in
     windows/amd64)
-        SYSO_TARGET="$BACKEND_DIR/cmd/shareme/rsrc_windows_amd64.syso"
-        cp "$SCRIPT_DIR/windows/rsrc_windows_amd64.syso" "$SYSO_TARGET"
-        cleanup() { rm -f "$SYSO_TARGET"; }
-        trap cleanup EXIT
-
         (
             cd "$BACKEND_DIR"
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
                 go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
                 -o "$DIST_DIR/bin/shareme.exe" ./cmd/shareme
         )
-
-        cleanup
-        trap - EXIT
         echo "=== Build complete: dist/bin/shareme.exe ==="
         ;;
     windows/arm64)

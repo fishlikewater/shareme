@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform w
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform windows/arm64
 ```
 
-`windows/amd64` first builds the frontend `dist`, temporarily copies `scripts/windows/rsrc_windows_amd64.syso` (PerMonitorV2 DPI manifest) into the backend directory, runs `go build -tags "wails3 production"`, and removes the temporary syso afterwards; arm64 does not copy that syso.
+`windows/amd64` first builds the frontend `dist`, then runs `go build -tags "wails3 production"`; the PerMonitorV2 DPI manifest resource (`backend/cmd/shareme/rsrc_windows_amd64.syso`) is linked automatically for windows/amd64 builds and ignored by other platforms based on its file-name suffix.
 
 Output:
 

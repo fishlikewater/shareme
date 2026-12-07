@@ -18,7 +18,13 @@ const acceleratedDefaultChunkSize int64 = 8 << 20
 
 const (
 	acceleratedSenderBlockedThreshold = 2 * time.Second
-	acceleratedDefaultAckTimeout      = 15 * time.Second
+	// 无线局域网上的长传输偶发链路抖动，ACK 超时需要给足容忍；
+	// 接收方 prepare 响应下发的值与本默认值保持一致。
+	acceleratedDefaultAckTimeout = 30 * time.Second
+	// 单 chunk 网络失败的重试次数与退避基数：无线传输中一次抖动不应
+	// 让已经传输数 GB 的整体失败。
+	acceleratedChunkMaxRetries   = 3
+	acceleratedChunkRetryBackoff = 500 * time.Millisecond
 )
 
 type AcceleratedSendPhase string
@@ -253,7 +259,7 @@ func (s *AcceleratedSender) Send(
 			go func() {
 				defer wg.Done()
 				laneStartedAt := time.Now()
-				result, err := s.sendChunk(ctx, source, prepare, task.laneIndex, task.offset, task.length, ackTimeout)
+				result, err := s.sendChunkWithRetry(ctx, source, prepare, task.laneIndex, task.offset, task.length, ackTimeout)
 				if err != nil {
 					errCh <- err
 					return
@@ -293,6 +299,40 @@ func (s *AcceleratedSender) Send(
 		})
 	}
 	return nil
+}
+
+// sendChunkWithRetry 对单个 chunk 的连接/流阶段失败做有限次重试：每次重试
+// 重建连接重发同一 offset，接收端对已提交 offset 幂等（直接回 ACK），重发
+// 安全。本地源文件读取失败不重试，立即返回。
+func (s *AcceleratedSender) sendChunkWithRetry(
+	ctx context.Context,
+	source io.ReaderAt,
+	prepare protocol.AcceleratedPrepareResponse,
+	laneIndex int,
+	offset int64,
+	length int64,
+	ackTimeout time.Duration,
+) (acceleratedChunkResult, error) {
+	backoff := acceleratedChunkRetryBackoff
+	for attempt := 0; ; attempt++ {
+		result, err := s.sendChunk(ctx, source, prepare, laneIndex, offset, length, ackTimeout)
+		if err == nil {
+			return result, nil
+		}
+		var sendErr *AcceleratedSendError
+		if !errors.As(err, &sendErr) ||
+			sendErr.Phase == AcceleratedSendPhaseSource ||
+			attempt >= acceleratedChunkMaxRetries ||
+			ctx.Err() != nil {
+			return acceleratedChunkResult{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return acceleratedChunkResult{}, err
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+	}
 }
 
 func (s *AcceleratedSender) sendChunk(

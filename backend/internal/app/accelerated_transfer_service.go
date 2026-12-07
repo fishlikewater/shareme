@@ -54,7 +54,9 @@ type incomingAcceleratedSession struct {
 	closed         bool
 }
 
-const acceleratedPrepareAckTimeoutMillis = 15000
+// 与 acceleratedDefaultAckTimeout 保持一致：无线局域网长传输的 ACK
+// 需要容忍链路抖动，15s 在 Wi-Fi 上偏紧。
+const acceleratedPrepareAckTimeoutMillis = 30000
 
 func (s *RuntimeService) SendAcceleratedFile(
 	ctx context.Context,

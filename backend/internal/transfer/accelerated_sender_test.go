@@ -216,6 +216,59 @@ func TestAcceleratedSenderFailsWhenReceiverAckTimesOut(t *testing.T) {
 	}
 }
 
+func TestAcceleratedSenderRetriesChunkAfterAckTimeout(t *testing.T) {
+	payload := []byte("abcd")
+	var attempts atomic.Int32
+	address := startAcceleratedAckServer(t, func(conn net.Conn) error {
+		defer conn.Close()
+
+		if _, err := ReadAcceleratedHello(conn); err != nil {
+			return err
+		}
+		frame, err := ReadAcceleratedDataFrame(conn)
+		if err != nil {
+			return err
+		}
+		// 第一次模拟链路抖动：吞掉数据帧且不回 ACK，触发发送方超时重试；
+		// 接收端对已提交 offset 幂等，重发安全。
+		if attempts.Add(1) == 1 {
+			time.Sleep(200 * time.Millisecond)
+			return nil
+		}
+		return WriteAcceleratedAckFrame(conn, AcceleratedAckFrame{
+			Offset: frame.Offset,
+			Length: int64(len(frame.Payload)),
+		})
+	})
+
+	var committed atomic.Int64
+	sender := NewAcceleratedSender(func(ctx context.Context, laneIndex int, _ protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	}, NewAcceleratedStripingController(1, 1))
+	sender.SetOnChunkCommitted(func(delta int64) {
+		committed.Add(delta)
+	})
+
+	err := sender.Send(context.Background(), bytes.NewReader(payload), int64(len(payload)), protocol.AcceleratedPrepareResponse{
+		SessionID:        "session-retry",
+		TransferToken:    "token-retry",
+		ChunkSize:        4,
+		InitialStripes:   1,
+		MaxStripes:       1,
+		MaxInFlightBytes: 4,
+		AckTimeoutMillis: 60,
+	})
+	if err != nil {
+		t.Fatalf("Send() error = %v", err)
+	}
+	if attempts.Load() < 2 {
+		t.Fatalf("expected receiver to see at least 2 attempts, got %d", attempts.Load())
+	}
+	if committed.Load() != int64(len(payload)) {
+		t.Fatalf("expected all bytes committed after retry, got %d", committed.Load())
+	}
+}
+
 func TestAcceleratedSenderSucceedsWhenReceiverAckIsSlowButContinuous(t *testing.T) {
 	payload := []byte("abcdefgh")
 	address := startAcceleratedAckServer(t, func(conn net.Conn) error {

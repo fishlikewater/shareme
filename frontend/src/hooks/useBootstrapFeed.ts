@@ -6,6 +6,26 @@ import type { BootstrapSnapshot } from "../lib/types";
 
 const SNAPSHOT_REFRESH_INTERVAL_MS = 3000;
 
+export const BOOTSTRAP_TIMEOUT_MS = 8000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error("连接本机 shareme 服务超时"));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export type BootstrapFeedState = {
   snapshot: BootstrapSnapshot | null;
   errorMessage?: string;
@@ -37,7 +57,7 @@ export function useBootstrapFeed(api: LocalApi): BootstrapFeedState {
       }
       loading = true;
       try {
-        const next = await api.bootstrap();
+        const next = await withTimeout(api.bootstrap(), BOOTSTRAP_TIMEOUT_MS);
         if (disposed) {
           return;
         }

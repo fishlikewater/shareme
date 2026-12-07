@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 
 import type { LocalApi } from "../lib/api";
 import type { BootstrapSnapshot } from "../lib/types";
-import { useBootstrapFeed } from "./useBootstrapFeed";
+import { BOOTSTRAP_TIMEOUT_MS, useBootstrapFeed } from "./useBootstrapFeed";
 
 function createSnapshot(overrides: Partial<BootstrapSnapshot> = {}): BootstrapSnapshot {
   return {
@@ -142,6 +142,48 @@ describe("useBootstrapFeed", () => {
       await Promise.resolve();
     });
 
+    expect(result.current.errorMessage).toBeUndefined();
+    expect(result.current.snapshot?.localDeviceName).toBe("恢复版");
+    expect(feed.notifyUiReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("bootstrap 悬挂时超时降级为错误态并在恢复后轮询治愈", async () => {
+    expect(BOOTSTRAP_TIMEOUT_MS).toBe(8000);
+
+    const feed = createFeedApi();
+    feed.bootstrap.mockReturnValueOnce(new Promise(() => {}));
+
+    const { result } = renderHook(() => useBootstrapFeed(feed.api));
+
+    await flushAsync();
+    expect(feed.bootstrap).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.errorMessage).toBeUndefined();
+
+    // 悬挂期间轮询不并发发起新请求
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+      await Promise.resolve();
+    });
+    expect(feed.bootstrap).toHaveBeenCalledTimes(1);
+
+    // 累计 8000ms 到达超时，首载进入错误态且不误触发订阅
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.errorMessage).toBe("连接本机 shareme 服务超时");
+    expect(feed.subscribeEvents).not.toHaveBeenCalled();
+    expect(feed.notifyUiReady).not.toHaveBeenCalled();
+
+    // 超时后的下一轮轮询用新请求恢复快照并清除错误
+    feed.bootstrap.mockResolvedValueOnce(createSnapshot({ localDeviceName: "恢复版", eventSeq: 2 }));
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(result.current.errorMessage).toBeUndefined();
     expect(result.current.snapshot?.localDeviceName).toBe("恢复版");
     expect(feed.notifyUiReady).toHaveBeenCalledTimes(1);

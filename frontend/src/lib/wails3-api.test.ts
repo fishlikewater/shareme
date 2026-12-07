@@ -239,6 +239,12 @@ describe("hasWails3Bindings", () => {
 
     Object.defineProperty(globalThis, "window", {
       configurable: true,
+      value: { wails: {} },
+    });
+    expect(hasWails3Bindings()).toBe(false);
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
       value: {
         wails: {
           Call: { ByName: vi.fn() },

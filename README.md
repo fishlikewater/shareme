@@ -24,7 +24,7 @@ shareme 是一个局域网点对点消息与文件传输桌面应用：同一网
 要求：Go 1.27.x、Node.js 22、Git；Windows 需要 WebView2 Runtime，macOS 需要 Xcode Command Line Tools，Linux 需要 GTK3/WebKitGTK 开发包。
 
 ```powershell
-# Windows：构建桌面应用 → backend\build\bin\shareme.exe
+# Windows：构建桌面应用 → dist\bin\shareme.exe
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform windows/amd64
 ```
 
@@ -41,7 +41,7 @@ cd frontend && npm test && npm run build
 cd ../backend && go test -count=1 ./...
 ```
 
-安装包、headless agent、统一打包与 GitHub 发布流程见[构建与发布](docs/build-and-release.md)。
+安装包、统一打包与 GitHub 发布流程见[构建与发布](docs/build-and-release.md)。
 
 ## 技术栈
 
@@ -51,9 +51,9 @@ cd ../backend && go test -count=1 ./...
 
 ## 仓库结构
 
-- `backend/`：Go 桌面宿主、运行时核心、SQLite 存储与 headless agent
+- `backend/`：Go 桌面宿主、运行时核心与 SQLite 存储
 - `frontend/`：React 工作台与浮球页面
-- `scripts/`：桌面/agent/安装包构建与 ioc 生成脚本
+- `scripts/`：桌面与安装包构建、ioc 生成脚本
 - `docs/`：构建发布、运行排查、发现配对与局域网 API 文档
 - `.github/workflows/`：GitHub Actions 多平台发布
 - `AGENTS.md`：协作约定与开发流程入口

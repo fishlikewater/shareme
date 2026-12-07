@@ -40,7 +40,7 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
     $Arch = if ($Platform -eq "windows/amd64") { "amd64" } else { "arm64" }
     $FrontendDir = "$ProjectDir/frontend"
     $SysoSource = "$ScriptDir/windows/rsrc_windows_amd64.syso"
-    $SysoTarget = "$BackendDir/rsrc_windows_amd64.syso"
+    $SysoTarget = "$BackendDir/cmd/shareme/rsrc_windows_amd64.syso"
 
     if (-not (Test-Path "$FrontendDir/node_modules")) {
         & npm --prefix $FrontendDir ci
@@ -53,8 +53,12 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
     if ($LASTEXITCODE -ne 0) {
         throw "frontend build failed (exit code $LASTEXITCODE)"
     }
+    $FrontendIndex = "$BackendDir/cmd/shareme/frontend/dist/index.html"
+    if (-not (Test-Path $FrontendIndex)) {
+        throw "frontend build did not produce $FrontendIndex (check vite outDir)"
+    }
 
-    New-Item -ItemType Directory -Force -Path "$BackendDir/build/bin" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$ProjectDir/dist/bin" | Out-Null
     if ($Arch -eq "amd64") {
         Copy-Item -Force $SysoSource $SysoTarget
     }
@@ -64,7 +68,7 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
         $env:GOTOOLCHAIN = "auto"
         $env:GOOS = "windows"
         $env:GOARCH = $Arch
-        & go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui -X shareme/backend/internal/buildinfo.Version=$Version" -o "build/bin/shareme.exe" .
+        & go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui -X shareme/backend/internal/buildinfo.Version=$Version" -o "$ProjectDir/dist/bin/shareme.exe" ./cmd/shareme
         if ($LASTEXITCODE -ne 0) {
             throw "wails v3 build failed (exit code $LASTEXITCODE)"
         }
@@ -75,7 +79,7 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
         }
     }
 
-    Write-Host "=== Build complete: backend\build\bin\shareme.exe ==="
+    Write-Host "=== Build complete: dist\bin\shareme.exe ==="
     exit 0
 }
 

@@ -3,6 +3,8 @@
 package updater
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -23,19 +25,25 @@ func processAlive(pid int) bool {
 
 func configureHelperCommand(cmd *exec.Cmd) {}
 
-func planInstall(stagingDir string) (ApplyArgs, error) {
+// prepareApply copies the running executable aside as the update helper; the
+// helper runs the verified installer silently after this process exits.
+func prepareApply(artifact, tempDir string) (ApplyArgs, error) {
 	exe, err := currentExecutable()
 	if err != nil {
 		return ApplyArgs{}, err
 	}
-	artifact := filepath.Join(stagingDir, "shareme.exe")
-	if err := requireFile(artifact, "shareme.exe"); err != nil {
+	if err := requireFile(artifact, "shareme-setup.exe"); err != nil {
 		return ApplyArgs{}, err
 	}
-	if err := ensureWritableDir(filepath.Dir(exe)); err != nil {
-		return ApplyArgs{}, err
+	helperDir := filepath.Join(tempDir, "update", "helper")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		return ApplyArgs{}, fmt.Errorf("创建更新助手目录失败: %w", err)
 	}
-	return ApplyArgs{Target: exe, Artifact: artifact}, nil
+	helper := filepath.Join(helperDir, "shareme-update-setup.exe")
+	if err := replaceFile(exe, helper); err != nil {
+		return ApplyArgs{}, fmt.Errorf("准备更新助手失败: %w", err)
+	}
+	return ApplyArgs{Target: exe, Installer: artifact, HelperPath: helper}, nil
 }
 
 func replaceInstall(a ApplyArgs) (func(), func(), error) {

@@ -23,7 +23,7 @@ var (
 )
 
 func resolvePlatformDownloadDir() (string, error) {
-	var rawPath uintptr
+	var rawPath *uint16
 	result, _, callErr := shGetKnownFolderPathProc.Call(
 		uintptr(unsafe.Pointer(&downloadsFolderID)),
 		0,
@@ -36,10 +36,10 @@ func resolvePlatformDownloadDir() (string, error) {
 		}
 		return "", fmt.Errorf("resolve known folder downloads: HRESULT 0x%x", result)
 	}
-	if rawPath == 0 {
+	if rawPath == nil {
 		return "", fmt.Errorf("resolve known folder downloads: empty result")
 	}
-	defer coTaskMemFreeProc.Call(rawPath)
+	defer coTaskMemFreeProc.Call(uintptr(unsafe.Pointer(rawPath)))
 
-	return windows.UTF16PtrToString((*uint16)(unsafe.Pointer(rawPath))), nil
+	return windows.UTF16PtrToString(rawPath), nil
 }

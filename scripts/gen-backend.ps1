@@ -2,8 +2,8 @@
 .SYNOPSIS
   Regenerate ioc wiring for the shareme backend.
 .DESCRIPTION
-  Runs ginctl for both entry packages (desktop root package and
-  cmd/shareme-agent) and lists the generated zz_*.gen.go files.
+  Runs ginctl for the desktop entry package (backend/cmd/shareme) and lists the
+  generated zz_*.gen.go files.
 .EXAMPLE
   .\scripts\gen-backend.ps1
 #>
@@ -19,13 +19,9 @@ try {
     $env:GOTOOLCHAIN = "auto"
     $env:GOTELEMETRY = "off"
 
-    Write-Host "=== Generating ioc wiring for shareme/backend (desktop) ==="
-    go run $Ginctl generate --entry . --roots ./internal/...
-    if ($LASTEXITCODE -ne 0) { throw "ginctl generate failed for desktop entry" }
-
-    Write-Host "=== Generating ioc wiring for shareme/backend (agent) ==="
-    go run $Ginctl generate --entry ./cmd/shareme-agent --roots ./internal/...
-    if ($LASTEXITCODE -ne 0) { throw "ginctl generate failed for agent entry" }
+    Write-Host "=== Generating ioc wiring for shareme/backend/cmd/shareme ==="
+    go run $Ginctl generate --entry ./cmd/shareme --roots ./internal/...
+    if ($LASTEXITCODE -ne 0) { throw "ginctl generate failed for cmd/shareme entry" }
 
     Write-Host "=== Generated files ==="
     Get-ChildItem -Recurse -Filter "zz_*.gen.go" | ForEach-Object {

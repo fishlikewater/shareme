@@ -1,15 +1,19 @@
 package updater
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const checksumsAssetName = "SHA256SUMS"
 
 // AssetName maps a platform to the fixed release asset name.
-func AssetName(goos, goarch string) (string, error) {
+func AssetName(goos, goarch, releaseTag string) (string, error) {
 	switch goos {
 	case "windows":
 		if goarch == "amd64" || goarch == "arm64" {
-			return "shareme-windows-" + goarch + ".zip", nil
+			version := strings.TrimPrefix(strings.TrimSpace(releaseTag), "v")
+			return "shareme-setup-" + version + ".exe", nil
 		}
 	case "darwin":
 		if goarch == "amd64" || goarch == "arm64" {
@@ -25,7 +29,7 @@ func AssetName(goos, goarch string) (string, error) {
 
 // SelectAsset picks the install artifact for the current platform.
 func SelectAsset(release Release, goos, goarch string) (Asset, error) {
-	name, err := AssetName(goos, goarch)
+	name, err := AssetName(goos, goarch, release.TagName)
 	if err != nil {
 		return Asset{}, err
 	}

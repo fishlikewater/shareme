@@ -19,23 +19,28 @@ import (
 )
 
 const (
-	applyWaitTimeout  = 60 * time.Second
-	applyPollInterval = 200 * time.Millisecond
-	updateLogFileName = "update.log"
-	stagingDirName    = "staging"
-	replaceAttempts   = 10
-	replaceRetryDelay = 300 * time.Millisecond
+	applyWaitTimeout     = 60 * time.Second
+	applyPollInterval    = 200 * time.Millisecond
+	updateLogFileName    = "update.log"
+	installerLogFileName = "installer.log"
+	stagingDirName       = "staging"
+	replaceAttempts      = 10
+	replaceRetryDelay    = 300 * time.Millisecond
 )
 
 // ApplyArgs describes the installed target and the staged replacement handed
-// to the update helper process.
+// to the update helper process. Installer mode runs the verified installer
+// silently instead of replacing Artifact directly; HelperPath names the
+// executable that performs the update.
 type ApplyArgs struct {
-	WaitPID  int
-	Target   string
-	Artifact string
-	Bundle   bool
-	Relaunch bool
-	LogPath  string
+	WaitPID    int
+	Target     string
+	Artifact   string
+	Installer  string
+	HelperPath string
+	Bundle     bool
+	Relaunch   bool
+	LogPath    string
 }
 
 // TryRunApply handles the update helper entry point. It reports whether the
@@ -58,25 +63,15 @@ func TryRunApply(args []string) (bool, int) {
 	return true, 0
 }
 
-// Apply extracts the verified artifact into a staging directory and starts the
-// detached update helper, which replaces the installation once this process
-// exits. The caller is expected to quit the application afterwards.
+// Apply prepares the platform install plan and starts the detached update
+// helper, which installs the verified artifact once this process exits. The
+// caller is expected to quit the application afterwards.
 func (s *Service) Apply() error {
 	artifact, _, ok := s.ReadyArtifact()
 	if !ok {
 		return errors.New("没有可安装的更新包，请先下载")
 	}
-	staging := filepath.Join(s.opts.TempDir, "update", stagingDirName)
-	if err := os.RemoveAll(staging); err != nil {
-		return fmt.Errorf("清理更新暂存目录失败: %w", err)
-	}
-	if err := os.MkdirAll(staging, 0o755); err != nil {
-		return fmt.Errorf("创建更新暂存目录失败: %w", err)
-	}
-	if err := extractArtifact(artifact, staging); err != nil {
-		return err
-	}
-	args, err := planInstall(staging)
+	args, err := prepareApply(artifact, s.opts.TempDir)
 	if err != nil {
 		return err
 	}
@@ -84,6 +79,22 @@ func (s *Service) Apply() error {
 	args.Relaunch = true
 	args.LogPath = s.applyLogPath()
 	return startApplyHelper(args)
+}
+
+// stageArtifact extracts the verified artifact into the shared staging
+// directory used by platforms that replace files directly.
+func stageArtifact(artifact, tempDir string) (string, error) {
+	staging := filepath.Join(tempDir, "update", stagingDirName)
+	if err := os.RemoveAll(staging); err != nil {
+		return "", fmt.Errorf("清理更新暂存目录失败: %w", err)
+	}
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		return "", fmt.Errorf("创建更新暂存目录失败: %w", err)
+	}
+	if err := extractArtifact(artifact, staging); err != nil {
+		return "", err
+	}
+	return staging, nil
 }
 
 func (s *Service) applyLogPath() string {
@@ -99,6 +110,7 @@ func parseApplyArgs(args []string) (ApplyArgs, error) {
 	waitPID := flags.Int("wait-pid", 0, "")
 	target := flags.String("target", "", "")
 	artifact := flags.String("artifact", "", "")
+	installer := flags.String("installer", "", "")
 	bundle := flags.Bool("bundle", false, "")
 	relaunch := flags.Bool("relaunch", false, "")
 	logPath := flags.String("log", "", "")
@@ -106,12 +118,13 @@ func parseApplyArgs(args []string) (ApplyArgs, error) {
 		return ApplyArgs{}, fmt.Errorf("更新助手参数错误: %w", err)
 	}
 	parsed := ApplyArgs{
-		WaitPID:  *waitPID,
-		Target:   strings.TrimSpace(*target),
-		Artifact: strings.TrimSpace(*artifact),
-		Bundle:   *bundle,
-		Relaunch: *relaunch,
-		LogPath:  strings.TrimSpace(*logPath),
+		WaitPID:   *waitPID,
+		Target:    strings.TrimSpace(*target),
+		Artifact:  strings.TrimSpace(*artifact),
+		Installer: strings.TrimSpace(*installer),
+		Bundle:    *bundle,
+		Relaunch:  *relaunch,
+		LogPath:   strings.TrimSpace(*logPath),
 	}
 	if parsed.WaitPID <= 0 {
 		return parsed, errors.New("更新助手缺少有效的 --wait-pid")
@@ -119,8 +132,8 @@ func parseApplyArgs(args []string) (ApplyArgs, error) {
 	if parsed.Target == "" {
 		return parsed, errors.New("更新助手缺少 --target")
 	}
-	if parsed.Artifact == "" {
-		return parsed, errors.New("更新助手缺少 --artifact")
+	if parsed.Artifact == "" && parsed.Installer == "" {
+		return parsed, errors.New("更新助手缺少 --artifact 或 --installer")
 	}
 	return parsed, nil
 }
@@ -130,7 +143,12 @@ func applyFlagArgs(a ApplyArgs) []string {
 		"--apply-update",
 		"--wait-pid", strconv.Itoa(a.WaitPID),
 		"--target", a.Target,
-		"--artifact", a.Artifact,
+	}
+	if a.Artifact != "" {
+		args = append(args, "--artifact", a.Artifact)
+	}
+	if a.Installer != "" {
+		args = append(args, "--installer", a.Installer)
 	}
 	if a.Bundle {
 		args = append(args, "--bundle")
@@ -152,6 +170,31 @@ func runApply(a ApplyArgs) error {
 	if err := waitProcessExit(a.WaitPID, applyWaitTimeout); err != nil {
 		return err
 	}
+	if a.Installer != "" {
+		return runInstallerApply(a)
+	}
+	return runReplaceApply(a)
+}
+
+func runInstallerApply(a ApplyArgs) error {
+	appendApplyLog(a.LogPath, "旧进程已退出，运行安装包 "+a.Installer)
+	installerLog := filepath.Join(filepath.Dir(a.LogPath), installerLogFileName)
+	command := exec.Command(a.Installer,
+		"/VERYSILENT",
+		"/SUPPRESSMSGBOXES",
+		"/NORESTART",
+		"/CURRENTUSER",
+		"/LOG="+installerLog,
+	)
+	command.Dir = filepath.Dir(a.Installer)
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("安装包执行失败: %w", err)
+	}
+	appendApplyLog(a.LogPath, "安装包执行完成，安装器将启动新版本")
+	return nil
+}
+
+func runReplaceApply(a ApplyArgs) error {
 	appendApplyLog(a.LogPath, "旧进程已退出，开始替换 "+a.Target)
 	rollback, commit, err := replaceInstall(a)
 	if err != nil {
@@ -169,8 +212,12 @@ func runApply(a ApplyArgs) error {
 }
 
 func startApplyHelper(a ApplyArgs) error {
-	command := exec.Command(a.Artifact, applyFlagArgs(a)...)
-	command.Dir = filepath.Dir(a.Artifact)
+	helper := a.HelperPath
+	if helper == "" {
+		helper = a.Artifact
+	}
+	command := exec.Command(helper, applyFlagArgs(a)...)
+	command.Dir = filepath.Dir(helper)
 	configureHelperCommand(command)
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("启动更新助手失败: %w", err)

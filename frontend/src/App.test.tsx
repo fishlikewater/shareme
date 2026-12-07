@@ -515,7 +515,9 @@ describe("App", () => {
     expect(screen.getByRole("main", { name: "会话工作区" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "会话列表" })).toBeInTheDocument();
     expect(screen.getByText("共 1 个会话")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /办公室副机/ })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /办公室副机/ })).toHaveAttribute("aria-pressed", "true");
+    });
     expect(screen.queryByRole("button", { name: /会议室电脑/ })).not.toBeInTheDocument();
     expect(screen.queryByText("一页直传")).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "运行状态" })).not.toBeInTheDocument();

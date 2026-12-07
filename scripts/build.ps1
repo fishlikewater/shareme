@@ -1,29 +1,25 @@
 <#
 .SYNOPSIS
-  Unified build script for shareme -- builds desktop + agent and packages for release.
+  Unified build script for shareme -- builds the desktop app and packages for release.
 .DESCRIPTION
   Two modes:
-    - All-targets mode (default): builds desktop for DesktopPlatforms, agent for all 6 targets,
-      packages for DesktopPlatforms. Use for local release prep.
-    - Single-platform CI mode (-Platform): builds desktop + agent + package for one platform only.
+    - All-targets mode (default): builds desktop for DesktopPlatforms and packages them.
+      Use for local release prep.
+    - Single-platform CI mode (-Platform): builds and packages one platform only.
+      Windows produces a single Inno Setup installer (shareme-setup-<version>.exe);
+      other platforms build desktop + archive.
       Use in GitHub Actions matrix jobs.
 .PARAMETER Platform
-  Single platform for CI mode. When set, ignores -DesktopPlatforms, -DesktopOnly, -AgentOnly.
-  Values: windows/amd64, windows/arm64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, darwin/universal.
-.PARAMETER DesktopOnly
-  Build desktop only, skip agent. (all-targets mode only)
-.PARAMETER AgentOnly
-  Build agent only, skip desktop. (all-targets mode only)
+  Single platform for CI mode. When set, ignores -DesktopPlatforms.
+  Values: windows/amd64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, darwin/universal.
+  windows/arm64 has no release artifact; Windows ARM64 runs the x64 build.
 .PARAMETER SkipPackage
   Build but skip packaging step.
 .PARAMETER DesktopPlatforms
   Comma-separated desktop platforms (all-targets mode only, default: windows/amd64).
 .EXAMPLE
-  # Local: build everything
+  # Local: build and package
   .\scripts\build.ps1
-
-  # Local: build desktop only
-  .\scripts\build.ps1 -DesktopOnly
 
   # CI: single platform
   .\scripts\build.ps1 -Platform windows/amd64
@@ -32,8 +28,6 @@
 
 param(
     [string]$Platform = "",
-    [switch]$DesktopOnly,
-    [switch]$AgentOnly,
     [switch]$SkipPackage,
     [string]$DesktopPlatforms = "windows/amd64"
 )
@@ -42,36 +36,26 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectDir = Resolve-Path "$ScriptDir/.."
 
-$AgentTargets = @(
-    @{ GOOS = "windows"; GOARCH = "amd64" }
-    @{ GOOS = "windows"; GOARCH = "arm64" }
-    @{ GOOS = "linux";   GOARCH = "amd64" }
-    @{ GOOS = "linux";   GOARCH = "arm64" }
-    @{ GOOS = "darwin";  GOARCH = "amd64" }
-    @{ GOOS = "darwin";  GOARCH = "arm64" }
-)
-
 # Determine mode
 $CIMode = $Platform -ne ""
-if ($CIMode) {
-    $DesktopOnly = $false
-    $AgentOnly = $false
+
+function Resolve-Version {
+    $tag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
+        # 浅克隆的 CI checkout 可能没有本地 tag；tag 触发的构建可用 ref 名兜底。
+        $tag = $env:GITHUB_REF_NAME
+    }
+    if ([string]::IsNullOrWhiteSpace($tag) -or $tag.Trim() -notmatch '^v?[0-9]') {
+        return "dev"
+    }
+    return ($tag.Trim() -replace '^v', '')
 }
 
-$BuildAll = -not $DesktopOnly -and -not $AgentOnly
+$Version = Resolve-Version
 
 function Invoke-BuildDesktop {
     param([string]$P)
     & "$ScriptDir/build-desktop.ps1" -Platform $P
-}
-
-function Invoke-BuildAgent {
-    param([string]$Goos, [string]$Goarch, [string]$Output = "")
-    if ($Output -eq "") {
-        $ext = if ($Goos -eq "windows") { ".exe" } else { "" }
-        $Output = "dist/shareme-agent-${Goos}-${Goarch}${ext}"
-    }
-    & "$ScriptDir/build-agent.ps1" -GOOS $Goos -GOARCH $Goarch -Output $Output
 }
 
 function Invoke-CIBuild {
@@ -79,22 +63,21 @@ function Invoke-CIBuild {
 
     Write-Host "`n========== CI Build: $P =========="
 
+    # Windows ships only the installer; the packaging step compiles the desktop app itself.
+    if ($P.StartsWith("windows")) {
+        if ($SkipPackage) {
+            Write-Host "`n--- Desktop ---"
+            Invoke-BuildDesktop -P $P
+        } else {
+            Write-Host "`n--- Package ---"
+            Invoke-Package -P $P
+        }
+        return
+    }
+
     # Desktop
     Write-Host "`n--- Desktop ---"
     Invoke-BuildDesktop -P $P
-
-    # Agent
-    Write-Host "`n--- Agent ---"
-    $bits = $P -split '/'
-    $os = $bits[0]
-    $arch = $bits[1]
-
-    if ($P -eq "darwin/universal") {
-        Invoke-BuildAgent -Goos "darwin" -Goarch "amd64" -Output "dist/shareme-agent-darwin-amd64"
-        Invoke-BuildAgent -Goos "darwin" -Goarch "arm64" -Output "dist/shareme-agent-darwin-arm64"
-    } else {
-        Invoke-BuildAgent -Goos $os -Goarch $arch
-    }
 
     # Package
     if (-not $SkipPackage) {
@@ -106,54 +89,46 @@ function Invoke-CIBuild {
 function Invoke-Package {
     param([string]$P)
 
+    $releaseDir = "$ProjectDir\dist\release"
+    New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+
+    # Windows ships a single per-user installer built by Inno Setup; no zip, no agent.
+    if ($P.StartsWith("windows")) {
+        Write-Host "Building Windows installer ($P, version $Version) ..."
+        & "$ScriptDir/build-installer.ps1" -Platform $P -Version $Version
+        if ($LASTEXITCODE -ne 0) {
+            throw "installer build failed (exit code $LASTEXITCODE)"
+        }
+        $setupExe = "$ProjectDir\dist\installer\shareme-setup-$Version.exe"
+        if (-not (Test-Path $setupExe)) {
+            throw "installer output not found: $setupExe"
+        }
+        Copy-Item -Force -LiteralPath $setupExe -Destination $releaseDir
+        Write-Host "Release asset created: $releaseDir\shareme-setup-$Version.exe"
+        return
+    }
+
     $platformMap = @{
-        "windows/amd64"    = @{ Name = "shareme-windows-amd64";    Ext = ".zip";    Desktop = "backend\build\bin\shareme.exe"; Agent = "dist\shareme-agent-windows-amd64.exe" }
-        "windows/arm64"    = @{ Name = "shareme-windows-arm64";    Ext = ".zip";    Desktop = "backend\build\bin\shareme.exe"; Agent = "dist\shareme-agent-windows-arm64.exe" }
-        "linux/amd64"      = @{ Name = "shareme-linux-amd64";      Ext = ".tar.gz"; Desktop = "backend\build\bin\shareme";    Agent = "dist\shareme-agent-linux-amd64" }
-        "linux/arm64"      = @{ Name = "shareme-linux-arm64";      Ext = ".tar.gz"; Desktop = "backend\build\bin\shareme";    Agent = "dist\shareme-agent-linux-arm64" }
-        "darwin/amd64"     = @{ Name = "shareme-darwin-amd64";     Ext = ".zip";    Desktop = "backend\build\bin\shareme.app"; Agent = "" }
-        "darwin/arm64"     = @{ Name = "shareme-darwin-arm64";     Ext = ".zip";    Desktop = "backend\build\bin\shareme.app"; Agent = "" }
-        "darwin/universal" = @{ Name = "shareme-darwin-universal"; Ext = ".zip";    Desktop = "backend\build\bin\shareme.app"; Agent = "" }
+        "linux/amd64"      = @{ Name = "shareme-linux-amd64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
+        "linux/arm64"      = @{ Name = "shareme-linux-arm64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
+        "darwin/amd64"     = @{ Name = "shareme-darwin-amd64";     Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
+        "darwin/arm64"     = @{ Name = "shareme-darwin-arm64";     Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
+        "darwin/universal" = @{ Name = "shareme-darwin-universal"; Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
     }
 
     $info = $platformMap[$P]
     if (-not $info) {
-        Write-Warning "Unknown platform for packaging: $P"
-        return
+        throw "Unknown platform for packaging: $P"
     }
 
-    $releaseDir = "$ProjectDir\dist\release"
     $pkgDir = "$ProjectDir\dist\package\$($info.Name)"
 
-    New-Item -ItemType Directory -Force -Path $releaseDir, $pkgDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
 
     if (Test-Path $info.Desktop) {
         Copy-Item -Recurse -Force -LiteralPath $info.Desktop -Destination "$pkgDir\"
     } else {
-        Write-Warning "Desktop artifact not found: $($info.Desktop)"
-    }
-
-    if ($P -eq "darwin/universal") {
-        $amd64 = "$ProjectDir\dist\shareme-agent-darwin-amd64"
-        $arm64 = "$ProjectDir\dist\shareme-agent-darwin-arm64"
-        $universal = "$pkgDir\shareme-agent"
-        if ((Test-Path $amd64) -and (Test-Path $arm64)) {
-            Write-Host "Creating universal agent via lipo ..."
-            & lipo -create -output $universal $amd64 $arm64
-            if ($LASTEXITCODE -ne 0) { throw "lipo failed" }
-        } else {
-            Write-Warning "Universal agent skipped: missing darwin/amd64 or darwin/arm64 agent"
-        }
-    } elseif ($P -eq "darwin/amd64") {
-        Copy-Item -Force "$ProjectDir\dist\shareme-agent-darwin-amd64" -Destination "$pkgDir\shareme-agent"
-    } elseif ($P -eq "darwin/arm64") {
-        Copy-Item -Force "$ProjectDir\dist\shareme-agent-darwin-arm64" -Destination "$pkgDir\shareme-agent"
-    } else {
-        if (Test-Path $info.Agent) {
-            Copy-Item -Force -LiteralPath $info.Agent -Destination "$pkgDir\"
-        } else {
-            Write-Warning "Agent artifact not found: $($info.Agent)"
-        }
+        throw "Desktop artifact not found: $($info.Desktop)"
     }
 
     $archive = "$releaseDir\$($info.Name)$($info.Ext)"
@@ -180,18 +155,9 @@ if ($CIMode) {
 # All-targets mode (local dev)
 $platforms = $DesktopPlatforms -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 
-if ($BuildAll -or $DesktopOnly) {
-    Write-Host "`n========== Building Desktop =========="
-    foreach ($p in $platforms) {
-        Invoke-BuildDesktop -P $p
-    }
-}
-
-if ($BuildAll -or $AgentOnly) {
-    Write-Host "`n========== Building Agent =========="
-    foreach ($t in $AgentTargets) {
-        Invoke-BuildAgent -Goos $t.GOOS -Goarch $t.GOARCH
-    }
+Write-Host "`n========== Building Desktop =========="
+foreach ($p in $platforms) {
+    Invoke-BuildDesktop -P $p
 }
 
 if (-not $SkipPackage) {

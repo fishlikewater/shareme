@@ -31,11 +31,15 @@ type fakeReleaseServer struct {
 	releaseRequests atomic.Int32
 }
 
+func (f *fakeReleaseServer) assetName() string {
+	return "shareme-setup-" + strings.TrimPrefix(f.tag, "v") + ".exe"
+}
+
 func newFakeReleaseServer(t *testing.T, tag string, artifact []byte) *fakeReleaseServer {
 	t.Helper()
 	fake := &fakeReleaseServer{tag: tag, artifact: artifact}
 	sum := sha256.Sum256(artifact)
-	fake.sums = fmt.Sprintf("%s  shareme-windows-amd64.zip\n", hex.EncodeToString(sum[:]))
+	fake.sums = fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), fake.assetName())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(releaseLatestPath, func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +50,7 @@ func newFakeReleaseServer(t *testing.T, tag string, artifact []byte) *fakeReleas
 		}
 		w.Header().Set("ETag", `"etag-1"`)
 		assets := []Asset{{
-			Name:               "shareme-windows-amd64.zip",
+			Name:               fake.assetName(),
 			BrowserDownloadURL: fake.server.URL + "/artifact",
 			Size:               int64(len(fake.artifact)),
 		}}
@@ -152,6 +156,9 @@ func TestDownloadVerifiesArtifactAndMarksReady(t *testing.T) {
 	if !ok || tag != "v0.0.4" {
 		t.Fatalf("ReadyArtifact() = %q, %q, %v", path, tag, ok)
 	}
+	if base := filepath.Base(path); base != "shareme-setup-0.0.4.exe" {
+		t.Fatalf("ReadyArtifact() basename = %q, want shareme-setup-0.0.4.exe", base)
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
@@ -163,7 +170,7 @@ func TestDownloadVerifiesArtifactAndMarksReady(t *testing.T) {
 
 func TestDownloadRejectsChecksumMismatch(t *testing.T) {
 	fake := newFakeReleaseServer(t, "v0.0.4", []byte("payload"))
-	fake.sums = strings.Repeat("0", 64) + "  shareme-windows-amd64.zip\n"
+	fake.sums = strings.Repeat("0", 64) + "  " + fake.assetName() + "\n"
 	svc := newTestService(t, fake)
 
 	if _, err := svc.Check(context.Background(), true); err != nil {
@@ -179,7 +186,7 @@ func TestDownloadRejectsChecksumMismatch(t *testing.T) {
 	if _, _, ok := svc.ReadyArtifact(); ok {
 		t.Fatal("ReadyArtifact() should be false after checksum failure")
 	}
-	artifactPath := filepath.Join(svc.opts.TempDir, "update", "shareme-windows-amd64.zip")
+	artifactPath := filepath.Join(svc.opts.TempDir, "update", "shareme-setup-0.0.4.exe")
 	if _, statErr := os.Stat(artifactPath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected tampered artifact to be removed, stat error = %v", statErr)
 	}

@@ -40,7 +40,7 @@ func IOCGinRoutes() []router.Route {
 
 func init() {
 	catalog.Default().Install(bean.Plan{
-		ID: "shareme/backend",
+		ID: "shareme/backend/cmd/shareme",
 		DefinitionIDs: []string{
 			"shareme/backend/internal/compose.BuildPeerCertificate",
 			"shareme/backend/internal/compose.LoadAppConfig",

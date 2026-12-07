@@ -5,7 +5,7 @@ export default defineConfig({
   base: "./",
   plugins: [react()],
   build: {
-    outDir: "../backend/frontend/dist",
+    outDir: "../backend/cmd/shareme/frontend/dist",
     emptyOutDir: true,
   },
   test: {

@@ -11,11 +11,8 @@ cd "$PROJECT_DIR/backend"
 export GOTOOLCHAIN=auto
 export GOTELEMETRY=off
 
-echo "=== Generating ioc wiring for shareme/backend (desktop) ==="
-go run "$GINCTL" generate --entry . --roots ./internal/...
-
-echo "=== Generating ioc wiring for shareme/backend (agent) ==="
-go run "$GINCTL" generate --entry ./cmd/shareme-agent --roots ./internal/...
+echo "=== Generating ioc wiring for shareme/backend/cmd/shareme ==="
+go run "$GINCTL" generate --entry ./cmd/shareme --roots ./internal/...
 
 echo "=== Generated files ==="
 find . -name "zz_*.gen.go" -not -path "./build/*" | sort

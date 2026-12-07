@@ -3,11 +3,12 @@
   Build the shareme Windows installer with Inno Setup.
 .DESCRIPTION
   Builds the desktop app, prepares the WebView2 Evergreen Bootstrapper, then
-  compiles the per-user installer into backend/build/installer.
+  compiles the per-user installer into dist/installer.
 .PARAMETER Platform
   Platform string passed to build-desktop.ps1 (default windows/amd64).
 .PARAMETER Version
-  Installer/app version used in the output file name (default 0.1.0).
+  Installer/app version used in the output file name (default: git tag without
+  the leading "v", GITHUB_REF_NAME fallback, then "dev").
 .PARAMETER SkipWebView2Bundle
   Skip downloading/bundling the WebView2 bootstrapper; the installer will then
   prompt the user to install the runtime manually.
@@ -16,15 +17,30 @@
 #>
 param(
     [string]$Platform = "windows/amd64",
-    [string]$Version = "0.1.0",
+    [string]$Version = "",
     [switch]$SkipWebView2Bundle
 )
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectDir = Resolve-Path "$ScriptDir/.."
-$BackendDir = "$ProjectDir/backend"
-$InstallerDir = "$BackendDir/build/installer"
+
+function Resolve-Version {
+    $tag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
+        # 浅克隆的 CI checkout 可能没有本地 tag；tag 触发的构建可用 ref 名兜底。
+        $tag = $env:GITHUB_REF_NAME
+    }
+    if ([string]::IsNullOrWhiteSpace($tag) -or $tag.Trim() -notmatch '^v?[0-9]') {
+        return "dev"
+    }
+    return ($tag.Trim() -replace '^v', '')
+}
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $Version = Resolve-Version
+}
+$InstallerDir = "$ProjectDir/dist/installer"
 $CacheDir = "$InstallerDir/cache"
 $IssFile = "$ScriptDir/installer/shareme.iss"
 
@@ -35,7 +51,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "desktop build failed (exit code $LASTEXITCODE)"
 }
 
-$AppExe = "$BackendDir/build/bin/shareme.exe"
+$AppExe = "$ProjectDir/dist/bin/shareme.exe"
 if (-not (Test-Path $AppExe)) {
     throw "desktop build output not found: $AppExe"
 }

@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Unified build script for shareme -- builds desktop + agent and packages for release.
+# Unified build script for shareme -- builds the desktop app and packages for release.
 #
 # Two modes:
-#   - All-targets mode (default): builds desktop for --platforms, agent for all 6 targets,
-#     packages for --platforms. Use for local release prep.
-#   - Single-platform CI mode (--platform): builds desktop + agent + package for one platform only.
+#   - All-targets mode (default): builds desktop for --platforms and packages them.
+#     Use for local release prep.
+#   - Single-platform CI mode (--platform): builds desktop + package for one platform only.
 #     Use in GitHub Actions matrix jobs.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
-DESKTOP_ONLY=false
-AGENT_ONLY=false
 SKIP_PACKAGE=false
 DESKTOP_PLATFORMS=""
 CI_PLATFORM=""
@@ -28,19 +26,18 @@ usage() {
     echo "Usage: $0 [options]"
     echo ""
     echo "CI mode (single platform):"
-    echo "  --platform <p>     Build desktop + agent + package for one platform"
-    echo "                     Values: windows/amd64, linux/amd64, linux/arm64,"
+    echo "  --platform <p>     Build desktop + package for one platform"
+    echo "                     Values: linux/amd64, linux/arm64,"
     echo "                             darwin/amd64, darwin/arm64, darwin/universal"
+    echo "                     (Windows 发布由 scripts/build.ps1 构建安装包)"
     echo ""
     echo "All-targets mode (default):"
-    echo "  --desktop          Build desktop only"
-    echo "  --agent            Build agent only"
     echo "  --no-package       Skip packaging"
     echo "  --platforms <list> Comma-separated platforms (default: $DEFAULT_PLATFORM)"
     echo "  --help             Show this help"
     echo ""
     echo "Examples:"
-    echo "  $0                                    # Local: build all and package"
+    echo "  $0                                    # Local: build and package"
     echo "  $0 --platform linux/amd64             # CI: single platform"
     echo "  $0 --platform darwin/universal --no-package"
     exit 0
@@ -49,8 +46,6 @@ usage() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --platform)    CI_PLATFORM="$2"; shift ;;
-        --desktop)     DESKTOP_ONLY=true ;;
-        --agent)       AGENT_ONLY=true ;;
         --no-package)  SKIP_PACKAGE=true ;;
         --platforms)   DESKTOP_PLATFORMS="$2"; shift ;;
         --help)        usage ;;
@@ -62,35 +57,11 @@ done
 # --- All-targets mode ---
 DESKTOP_PLATFORMS="${DESKTOP_PLATFORMS:-$DEFAULT_PLATFORM}"
 
-BUILD_ALL=false
-$DESKTOP_ONLY || $AGENT_ONLY || BUILD_ALL=true
-
-AGENT_TARGETS=(
-    "windows/amd64"
-    "windows/arm64"
-    "linux/amd64"
-    "linux/arm64"
-    "darwin/amd64"
-    "darwin/arm64"
-)
-
 build_desktop() {
     local platform="$1"
     echo ""
     echo "=== Building desktop for $platform ==="
     bash "$SCRIPT_DIR/build-desktop.sh" "$platform"
-}
-
-build_agent() {
-    local goos="$1"
-    local goarch="$2"
-    local ext=""
-    [ "$goos" = "windows" ] && ext=".exe"
-    local out="$PROJECT_DIR/dist/shareme-agent-${goos}-${goarch}${ext}"
-    echo ""
-    echo "=== Building agent for $goos/$goarch -> $out ==="
-    GOOS="$goos" GOARCH="$goarch" GOTELEMETRY=off CGO_ENABLED=0 \
-        bash "$SCRIPT_DIR/build-agent.sh" "$out"
 }
 
 resolve_version() {
@@ -111,18 +82,16 @@ package_linux_deb() {
     stage="$PROJECT_DIR/dist/package/$name-deb"
     deb="$PROJECT_DIR/dist/release/$name.deb"
 
-    if [ ! -e "$PROJECT_DIR/backend/build/bin/shareme" ] || \
-        [ ! -e "$PROJECT_DIR/dist/shareme-agent-linux-${arch}" ]; then
-        echo "Warning: deb skipped: missing desktop or agent artifact for $platform"
-        return
+    if [ ! -e "$PROJECT_DIR/dist/bin/shareme" ]; then
+        echo "Error: desktop artifact not found: dist/bin/shareme" >&2
+        exit 1
     fi
 
     rm -rf "$stage"
     mkdir -p "$stage/DEBIAN" "$stage/usr/bin" \
         "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/512x512/apps"
-    cp "$PROJECT_DIR/backend/build/bin/shareme" "$stage/usr/bin/shareme"
-    cp "$PROJECT_DIR/dist/shareme-agent-linux-${arch}" "$stage/usr/bin/shareme-agent"
-    chmod 755 "$stage/usr/bin/shareme" "$stage/usr/bin/shareme-agent"
+    cp "$PROJECT_DIR/dist/bin/shareme" "$stage/usr/bin/shareme"
+    chmod 755 "$stage/usr/bin/shareme"
     cp "$SCRIPT_DIR/linux/shareme.desktop" "$stage/usr/share/applications/shareme.desktop"
     cp "$SCRIPT_DIR/linux/shareme.png" "$stage/usr/share/icons/hicolor/512x512/apps/shareme.png"
 
@@ -162,18 +131,16 @@ package_macos() {
 package_platform() {
     local platform="$1"
 
-    local name ext desktop agent
+    local name ext desktop
     case "$platform" in
-        windows/amd64) name="shareme-windows-amd64"; ext=".zip";    desktop="backend/build/bin/shareme.exe"; agent="dist/shareme-agent-windows-amd64.exe" ;;
-        windows/arm64) name="shareme-windows-arm64"; ext=".zip";    desktop="backend/build/bin/shareme.exe"; agent="dist/shareme-agent-windows-arm64.exe" ;;
-        linux/amd64)   name="shareme-linux-amd64";   ext=".tar.gz"; desktop="backend/build/bin/shareme";    agent="dist/shareme-agent-linux-amd64" ;;
-        linux/arm64)   name="shareme-linux-arm64";   ext=".tar.gz"; desktop="backend/build/bin/shareme";    agent="dist/shareme-agent-linux-arm64" ;;
-        darwin/amd64)  name="shareme-darwin-amd64";  ext=".zip";    desktop="backend/build/bin/shareme.app"; agent="" ;;
-        darwin/arm64)  name="shareme-darwin-arm64";  ext=".zip";    desktop="backend/build/bin/shareme.app"; agent="" ;;
-        darwin/universal) name="shareme-darwin-universal"; ext=".zip"; desktop="backend/build/bin/shareme.app"; agent="" ;;
+        linux/amd64)   name="shareme-linux-amd64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
+        linux/arm64)   name="shareme-linux-arm64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
+        darwin/amd64)  name="shareme-darwin-amd64";  ext=".zip";    desktop="dist/bin/shareme.app" ;;
+        darwin/arm64)  name="shareme-darwin-arm64";  ext=".zip";    desktop="dist/bin/shareme.app" ;;
+        darwin/universal) name="shareme-darwin-universal"; ext=".zip"; desktop="dist/bin/shareme.app" ;;
         *)
-            echo "Warning: unknown platform for packaging: $platform"
-            return
+            echo "Error: unknown platform for packaging: $platform" >&2
+            exit 1
             ;;
     esac
 
@@ -185,28 +152,8 @@ package_platform() {
     if [ -e "$PROJECT_DIR/$desktop" ]; then
         cp -R "$PROJECT_DIR/$desktop" "$pkg_dir/"
     else
-        echo "Warning: desktop artifact not found: $desktop"
-    fi
-
-    if [ "$platform" = "darwin/universal" ]; then
-        local amd64_bin="$PROJECT_DIR/dist/shareme-agent-darwin-amd64"
-        local arm64_bin="$PROJECT_DIR/dist/shareme-agent-darwin-arm64"
-        if [ -f "$amd64_bin" ] && [ -f "$arm64_bin" ]; then
-            echo "Creating universal agent via lipo ..."
-            lipo -create -output "$pkg_dir/shareme-agent" "$amd64_bin" "$arm64_bin"
-        else
-            echo "Warning: universal agent skipped: missing darwin/amd64 or darwin/arm64 agent"
-        fi
-    elif [ "$platform" = "darwin/amd64" ]; then
-        cp "$PROJECT_DIR/dist/shareme-agent-darwin-amd64" "$pkg_dir/shareme-agent"
-    elif [ "$platform" = "darwin/arm64" ]; then
-        cp "$PROJECT_DIR/dist/shareme-agent-darwin-arm64" "$pkg_dir/shareme-agent"
-    else
-        if [ -e "$PROJECT_DIR/$agent" ]; then
-            cp "$PROJECT_DIR/$agent" "$pkg_dir/"
-        else
-            echo "Warning: agent artifact not found: $agent"
-        fi
+        echo "Error: desktop artifact not found: $desktop" >&2
+        exit 1
     fi
 
     local archive="$release_dir/$name$ext"
@@ -231,6 +178,12 @@ package_platform() {
 
 # --- CI mode ---
 if [ -n "$CI_PLATFORM" ]; then
+    case "$CI_PLATFORM" in
+        windows/*)
+            echo "Error: Windows 发布请使用 scripts/build.ps1（Inno Setup 安装包 shareme-setup-<version>.exe），build.sh 不处理 Windows 平台" >&2
+            exit 1
+            ;;
+    esac
     echo ""
     echo "========== CI Build: $CI_PLATFORM =========="
 
@@ -238,24 +191,6 @@ if [ -n "$CI_PLATFORM" ]; then
     echo ""
     echo "--- Desktop ---"
     bash "$SCRIPT_DIR/build-desktop.sh" "$CI_PLATFORM"
-
-    # Agent
-    echo ""
-    echo "--- Agent ---"
-    os="${CI_PLATFORM%%/*}"
-    arch="${CI_PLATFORM##*/}"
-
-    if [ "$CI_PLATFORM" = "darwin/universal" ]; then
-        GOOS=darwin GOARCH=amd64 GOTELEMETRY=off CGO_ENABLED=0 \
-            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-amd64"
-        GOOS=darwin GOARCH=arm64 GOTELEMETRY=off CGO_ENABLED=0 \
-            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-darwin-arm64"
-    else
-        ext=""
-        [ "$os" = "windows" ] && ext=".exe"
-        GOOS="$os" GOARCH="$arch" GOTELEMETRY=off CGO_ENABLED=0 \
-            bash "$SCRIPT_DIR/build-agent.sh" "$PROJECT_DIR/dist/shareme-agent-${os}-${arch}${ext}"
-    fi
 
     # Package
     if ! $SKIP_PACKAGE; then
@@ -273,25 +208,13 @@ fi
 
 IFS=',' read -ra platforms <<< "$DESKTOP_PLATFORMS"
 
-if $BUILD_ALL || $DESKTOP_ONLY; then
-    echo ""
-    echo "========== Building Desktop =========="
-    for p in "${platforms[@]}"; do
-        p="${p#"${p%%[![:space:]]*}"}"
-        p="${p%"${p##*[![:space:]]}"}"
-        [ -n "$p" ] && build_desktop "$p"
-    done
-fi
-
-if $BUILD_ALL || $AGENT_ONLY; then
-    echo ""
-    echo "========== Building Agent =========="
-    for t in "${AGENT_TARGETS[@]}"; do
-        goos="${t%/*}"
-        goarch="${t#*/}"
-        build_agent "$goos" "$goarch"
-    done
-fi
+echo ""
+echo "========== Building Desktop =========="
+for p in "${platforms[@]}"; do
+    p="${p#"${p%%[![:space:]]*}"}"
+    p="${p%"${p##*[![:space:]]}"}"
+    [ -n "$p" ] && build_desktop "$p"
+done
 
 if ! $SKIP_PACKAGE; then
     echo ""

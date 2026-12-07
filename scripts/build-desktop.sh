@@ -50,7 +50,7 @@ build_macos_icns() {
 
 assemble_macos_app() {
     local binary="$1"
-    local app="$BACKEND_DIR/build/bin/shareme.app"
+    local app="$DIST_DIR/bin/shareme.app"
     local plist_version="$APP_VERSION"
     if [ "$plist_version" = "dev" ]; then
         plist_version="0.0.0"
@@ -63,19 +63,24 @@ assemble_macos_app() {
         > "$app/Contents/Info.plist"
     build_macos_icns "$app/Contents/Resources/Shareme.icns"
     codesign --force --deep --sign - "$app"
-    echo "=== Build complete: backend/build/bin/shareme.app ==="
+    echo "=== Build complete: dist/bin/shareme.app ==="
 }
 
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
     npm --prefix "$FRONTEND_DIR" ci
 fi
 npm --prefix "$FRONTEND_DIR" run build
+FRONTEND_INDEX="$BACKEND_DIR/cmd/shareme/frontend/dist/index.html"
+if [ ! -f "$FRONTEND_INDEX" ]; then
+    echo "Error: frontend build did not produce $FRONTEND_INDEX (check vite outDir)" >&2
+    exit 1
+fi
 
-mkdir -p "$BACKEND_DIR/build/bin"
+mkdir -p "$DIST_DIR/bin"
 
 case "$PLATFORM" in
     windows/amd64)
-        SYSO_TARGET="$BACKEND_DIR/rsrc_windows_amd64.syso"
+        SYSO_TARGET="$BACKEND_DIR/cmd/shareme/rsrc_windows_amd64.syso"
         cp "$SCRIPT_DIR/windows/rsrc_windows_amd64.syso" "$SYSO_TARGET"
         cleanup() { rm -f "$SYSO_TARGET"; }
         trap cleanup EXIT
@@ -84,21 +89,21 @@ case "$PLATFORM" in
             cd "$BACKEND_DIR"
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
                 go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
-                -o build/bin/shareme.exe .
+                -o "$DIST_DIR/bin/shareme.exe" ./cmd/shareme
         )
 
         cleanup
         trap - EXIT
-        echo "=== Build complete: backend/build/bin/shareme.exe ==="
+        echo "=== Build complete: dist/bin/shareme.exe ==="
         ;;
     windows/arm64)
         (
             cd "$BACKEND_DIR"
             GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
                 go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
-                -o build/bin/shareme.exe .
+                -o "$DIST_DIR/bin/shareme.exe" ./cmd/shareme
         )
-        echo "=== Build complete: backend/build/bin/shareme.exe ==="
+        echo "=== Build complete: dist/bin/shareme.exe ==="
         ;;
     linux/amd64|linux/arm64)
         arch="${PLATFORM##*/}"
@@ -106,34 +111,34 @@ case "$PLATFORM" in
             cd "$BACKEND_DIR"
             GOOS=linux GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
                 go build -tags "wails3 production gtk3" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                -o build/bin/shareme .
+                -o "$DIST_DIR/bin/shareme" ./cmd/shareme
         )
-        echo "=== Build complete: backend/build/bin/shareme ==="
+        echo "=== Build complete: dist/bin/shareme ==="
         ;;
     darwin/amd64|darwin/arm64)
         arch="${PLATFORM##*/}"
-        mkdir -p "$DIST_DIR"
+        mkdir -p "$DIST_DIR/bin"
         (
             cd "$BACKEND_DIR"
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
                 go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                -o "$DIST_DIR/shareme-darwin-${arch}" .
+                -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
         )
-        assemble_macos_app "$DIST_DIR/shareme-darwin-${arch}"
+        assemble_macos_app "$DIST_DIR/bin/shareme-darwin-${arch}"
         ;;
     darwin/universal)
-        mkdir -p "$DIST_DIR"
+        mkdir -p "$DIST_DIR/bin"
         for arch in amd64 arm64; do
             (
                 cd "$BACKEND_DIR"
                 GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
                     go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                    -o "$DIST_DIR/shareme-darwin-${arch}" .
+                    -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
             )
         done
-        lipo -create -output "$DIST_DIR/shareme-darwin-universal" \
-            "$DIST_DIR/shareme-darwin-amd64" "$DIST_DIR/shareme-darwin-arm64"
-        assemble_macos_app "$DIST_DIR/shareme-darwin-universal"
+        lipo -create -output "$DIST_DIR/bin/shareme-darwin-universal" \
+            "$DIST_DIR/bin/shareme-darwin-amd64" "$DIST_DIR/bin/shareme-darwin-arm64"
+        assemble_macos_app "$DIST_DIR/bin/shareme-darwin-universal"
         ;;
     *)
         echo "Unsupported platform: $PLATFORM" >&2

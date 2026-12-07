@@ -20,7 +20,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir=..\..\backend\build\installer
+OutputDir=..\..\dist\installer
 OutputBaseFilename=shareme-setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
@@ -32,10 +32,10 @@ UninstallDisplayIcon={app}\shareme.exe
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\..\backend\build\bin\shareme.exe"; DestDir: "{app}"; Flags: ignoreversion
-#if FileExists(SourcePath + "..\..\backend\build\installer\cache\MicrosoftEdgeWebView2Setup.exe")
+Source: "..\..\dist\bin\shareme.exe"; DestDir: "{app}"; Flags: ignoreversion
+#if FileExists(SourcePath + "..\..\dist\installer\cache\MicrosoftEdgeWebView2Setup.exe")
   #ifndef SHAREME_SKIP_WEBVIEW2_BUNDLE
-Source: "..\..\backend\build\installer\cache\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"
+Source: "..\..\dist\installer\cache\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{tmp}"
   #endif
 #endif
 
@@ -45,7 +45,7 @@ Name: "{group}\{cm:UninstallProgram,shareme}"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\shareme"; Filename: "{app}\shareme.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\shareme.exe"; Description: "{cm:LaunchProgram,shareme}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\shareme.exe"; Description: "{cm:LaunchProgram,shareme}"; Flags: nowait postinstall
 
 [Code]
 const

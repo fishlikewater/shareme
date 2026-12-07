@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	testSleepEnv          = "SHAREME_APPLY_TEST_SLEEP_MS"
-	testRelaunchMarkerEnv = "SHAREME_APPLY_TEST_RELAUNCH_MARKER"
+	testSleepEnv           = "SHAREME_APPLY_TEST_SLEEP_MS"
+	testRelaunchMarkerEnv  = "SHAREME_APPLY_TEST_RELAUNCH_MARKER"
+	testInstallerMarkerEnv = "SHAREME_TEST_INSTALLER_MARKER"
+	testInstallerFailEnv   = "SHAREME_TEST_INSTALLER_FAIL"
 )
 
 func TestTryRunApplyIgnoresNormalArgs(t *testing.T) {
@@ -54,15 +56,35 @@ func TestParseApplyArgs(t *testing.T) {
 	if parsed != want {
 		t.Fatalf("parsed = %+v, want %+v", parsed, want)
 	}
+
+	parsed, err = parseApplyArgs([]string{
+		"--wait-pid", "7",
+		"--target", `C:\Program Files\shareme\shareme.exe`,
+		"--installer", `C:\Temp\update\shareme-setup-0.0.5.exe`,
+		"--relaunch",
+	})
+	if err != nil {
+		t.Fatalf("parseApplyArgs(installer): %v", err)
+	}
+	want = ApplyArgs{
+		WaitPID:   7,
+		Target:    `C:\Program Files\shareme\shareme.exe`,
+		Installer: `C:\Temp\update\shareme-setup-0.0.5.exe`,
+		Relaunch:  true,
+	}
+	if parsed != want {
+		t.Fatalf("parsed = %+v, want %+v", parsed, want)
+	}
 }
 
 func TestParseApplyArgsRejectsInvalidInput(t *testing.T) {
 	cases := map[string][]string{
-		"缺少 wait-pid":  {"--target", "/x", "--artifact", "/y"},
-		"wait-pid 非数字": {"--wait-pid", "abc", "--target", "/x", "--artifact", "/y"},
-		"缺少 target":    {"--wait-pid", "1", "--artifact", "/y"},
-		"缺少 artifact":  {"--wait-pid", "1", "--target", "/x"},
-		"未知参数":         {"--wait-pid", "1", "--target", "/x", "--artifact", "/y", "--bogus"},
+		"缺少 wait-pid":             {"--target", "/x", "--artifact", "/y"},
+		"wait-pid 非数字":            {"--wait-pid", "abc", "--target", "/x", "--artifact", "/y"},
+		"缺少 target":               {"--wait-pid", "1", "--artifact", "/y"},
+		"缺少 artifact 与 installer": {"--wait-pid", "1", "--target", "/x"},
+		"installer 模式缺 target":    {"--wait-pid", "1", "--installer", "/y"},
+		"未知参数":                    {"--wait-pid", "1", "--target", "/x", "--artifact", "/y", "--bogus"},
 	}
 	for name, args := range cases {
 		if _, err := parseApplyArgs(args); err == nil {
@@ -91,6 +113,22 @@ func TestApplyFlagArgsRoundTrip(t *testing.T) {
 	if parsed != original {
 		t.Fatalf("round trip = %+v, want %+v", parsed, original)
 	}
+
+	installer := ApplyArgs{
+		WaitPID:   7,
+		Target:    "/opt/shareme/shareme.exe",
+		Installer: "/tmp/update/shareme-setup-0.0.5.exe",
+		Relaunch:  true,
+		LogPath:   "/home/user/.shareme/logs/update.log",
+	}
+	flags = applyFlagArgs(installer)
+	parsed, err = parseApplyArgs(flags[1:])
+	if err != nil {
+		t.Fatalf("parseApplyArgs(installer round trip): %v", err)
+	}
+	if parsed != installer {
+		t.Fatalf("installer round trip = %+v, want %+v", parsed, installer)
+	}
 }
 
 func TestBundlePathFromExecutable(t *testing.T) {
@@ -114,8 +152,8 @@ func TestExtractZip(t *testing.T) {
 	dir := t.TempDir()
 	archive := filepath.Join(dir, "update.zip")
 	writeZip(t, archive, map[string]string{
-		"shareme.exe":       "new-binary",
-		"shareme-agent.exe": "agent-binary",
+		"shareme.exe":        "new-binary",
+		"shareme-helper.exe": "helper-binary",
 	})
 	staging := filepath.Join(dir, "staging")
 	if err := extractArtifact(archive, staging); err != nil {
@@ -145,7 +183,7 @@ func TestExtractTarGz(t *testing.T) {
 	archive := filepath.Join(dir, "update.tar.gz")
 	writeTarGz(t, archive, []tarEntry{
 		{name: "./shareme", content: "new-linux-binary", mode: 0o755},
-		{name: "./shareme-agent", content: "agent", mode: 0o755},
+		{name: "./shareme-helper", content: "helper", mode: 0o755},
 	})
 	staging := filepath.Join(dir, "staging")
 	if err := extractArtifact(archive, staging); err != nil {

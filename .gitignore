@@ -14,10 +14,7 @@ coverage/
 
 # 桌面构建产物与本地临时二进制
 backend/*.exe
-backend/build/
-backend/frontend/dist/
-backend/cmd/message-share-agent/frontend/dist/
-spike/**/*.exe
+backend/cmd/shareme/frontend/dist/
 dist/
 
 # 前端生成物与依赖

@@ -17,6 +17,14 @@ func configureHelperCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
+func prepareApply(artifact, tempDir string) (ApplyArgs, error) {
+	staging, err := stageArtifact(artifact, tempDir)
+	if err != nil {
+		return ApplyArgs{}, err
+	}
+	return planInstall(staging)
+}
+
 func planInstall(stagingDir string) (ApplyArgs, error) {
 	exe, err := currentExecutable()
 	if err != nil {

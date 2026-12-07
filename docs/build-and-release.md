@@ -89,7 +89,7 @@ xattr -dr com.apple.quarantine /Applications/shareme.app
 
 Clicking the Dock icon on macOS opens the workbench; the floating ball hides automatically while the main window is in fullscreen.
 
-`scripts/build.sh` additionally produces a `shareme-darwin-*.pkg` installer when packaging (via `pkgbuild`, installing into `/Applications`; double-click and follow the wizard, admin authorization required). The zip and dmg formats stay as before, and the zip remains the install asset for in-app updates. Since macOS 15, LAN access requires the Local Network permission; the Info.plist declares `NSLocalNetworkUsageDescription`, so the system prompts on first LAN access.
+`scripts/build.sh` additionally produces a `shareme-darwin-*.pkg` installer when packaging (via `pkgbuild`, installing into `/Applications`; double-click and follow the wizard, admin authorization required). Packaging explicitly sets `BundleIsRelocatable=false` and verifies the PackageInfo contains no relocate entries, preventing the installer from redirecting the app to a previously registered copy in LaunchServices (otherwise, when the user has run the app manually before, nothing appears under `/Applications` after install). The zip and dmg formats stay as before, and the zip remains the install asset for in-app updates. Since macOS 15, LAN access requires the Local Network permission; the Info.plist declares `NSLocalNetworkUsageDescription`, so the system prompts on first LAN access.
 
 ### Linux
 

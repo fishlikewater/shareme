@@ -89,7 +89,7 @@ xattr -dr com.apple.quarantine /Applications/shareme.app
 
 macOS 点击 Dock 图标会打开工作台；主窗口进入全屏时浮球自动隐藏。
 
-`scripts/build.sh` 统一打包时额外生成 `shareme-darwin-*.pkg` 安装器（`pkgbuild`，安装位置 `/Applications`，双击后按引导安装，需管理员授权）；zip 与 dmg 保持原格式，zip 仍是应用内更新的安装资产。macOS 15 起应用访问局域网需「本地网络」授权，Info.plist 已声明 `NSLocalNetworkUsageDescription`，首次访问会弹授权提示。
+`scripts/build.sh` 统一打包时额外生成 `shareme-darwin-*.pkg` 安装器（`pkgbuild`，安装位置 `/Applications`，双击后按引导安装，需管理员授权）；打包时显式设置 `BundleIsRelocatable=false` 并自检 PackageInfo 无 relocate 条目，防止安装器把应用重定向到 LaunchServices 中注册过的旧副本位置（否则用户先手动运行过 app 时装完 `/Applications` 下看不到应用）；zip 与 dmg 保持原格式，zip 仍是应用内更新的安装资产。macOS 15 起应用访问局域网需「本地网络」授权，Info.plist 已声明 `NSLocalNetworkUsageDescription`，首次访问会弹授权提示。
 
 ### Linux
 

@@ -134,11 +134,35 @@ package_macos() {
     # pkg 只作为发布产物供首次安装使用。cp -R 带出的来源扩展属性一并清除，
     # 避免 provenance 等杂项 xattr 混入 Payload。
     xattr -cr "$pkg_dir" 2>/dev/null || true
-    pkgbuild --root "$pkg_dir" \
+    # 禁用 bundle 重定位：pkgbuild 默认允许安装器把 app 改装到 LaunchServices
+    # 中已注册的同 bundle id 旧副本位置（用户先从 zip 手动运行过 app 时必然
+    # 存在），导致 /Applications 下看不到应用。固定安装到 install-location。
+    component_plist="$pkg_dir.component.plist"
+    pkgbuild --analyze --root "$pkg_dir" "$component_plist" >/dev/null
+    index=0
+    while /usr/libexec/PlistBuddy -c "Print :$index" "$component_plist" >/dev/null 2>&1; do
+        /usr/libexec/PlistBuddy \
+            -c "Set :$index:BundleIsRelocatable false" "$component_plist" 2>/dev/null ||
+            /usr/libexec/PlistBuddy -c "Add :$index:BundleIsRelocatable bool false" "$component_plist"
+        index=$((index + 1))
+    done
+    pkgbuild --root "$pkg_dir" --component-plist "$component_plist" \
         --identifier "com.shareme.desktop" \
         --version "$(resolve_version)" \
         --install-location "/Applications" \
         "$installer_path" >/dev/null
+    rm -f "$component_plist"
+    # 打包后自检：PackageInfo 若残留非空 relocate 条目，安装器会把 app 重定向
+    # 到 LaunchServices 里的旧副本位置（/Applications 看不到应用）。PackageInfo
+    # 根标签非标准 plist，用结构化 grep 而非 PlistBuddy 检测。
+    verify_dir="$(mktemp -d)"
+    if pkgutil --expand "$installer_path" "$verify_dir/pkg" >/dev/null 2>&1 &&
+        tr -d ' \t\n' < "$verify_dir/pkg/PackageInfo" | grep -q "<relocate><bundle"; then
+        rm -rf "$verify_dir"
+        echo "Error: pkg 仍包含 relocate 条目，安装会被重定向到旧位置" >&2
+        exit 1
+    fi
+    rm -rf "$verify_dir"
     echo "Package created: $installer_path"
 }
 

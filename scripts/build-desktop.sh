@@ -4,7 +4,9 @@ set -euo pipefail
 # Build shareme desktop app with Wails v3 for one platform.
 # Platforms: windows/amd64, windows/arm64, linux/amd64, linux/arm64,
 #            darwin/amd64, darwin/arm64, darwin/universal.
-# macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc signature).
+# macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc signature)
+# and add the private_mac_apis tag so the WKWebView backing the floatball is
+# truly transparent (not suitable for Mac App Store distribution).
 
 PLATFORM="${1:-linux/amd64}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -34,7 +36,7 @@ VERSION_LDFLAG="-X shareme/backend/internal/buildinfo.Version=${APP_VERSION}"
 
 build_macos_icns() {
     local out="$1"
-    local src="$SCRIPT_DIR/windows/app-icon.png"
+    local src="$SCRIPT_DIR/darwin/app-icon-mac.png"
     local work
     work="$(mktemp -d)"
     local iconset="$work/Shareme.iconset"
@@ -113,7 +115,7 @@ case "$PLATFORM" in
         (
             cd "$BACKEND_DIR"
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
+                go build -tags "wails3 production private_mac_apis" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
                 -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
         )
         assemble_macos_app "$DIST_DIR/bin/shareme-darwin-${arch}"
@@ -124,7 +126,7 @@ case "$PLATFORM" in
             (
                 cd "$BACKEND_DIR"
                 GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                    go build -tags "wails3 production" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
+                    go build -tags "wails3 production private_mac_apis" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
                     -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
             )
         done

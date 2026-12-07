@@ -81,7 +81,7 @@ bash scripts/build-desktop.sh darwin/amd64
 bash scripts/build-desktop.sh darwin/arm64
 ```
 
-产物为 `dist/bin/shareme.app`，采用 ad-hoc 签名、未公证。首次打开若被 Gatekeeper 阻止，可在 Finder 中右键选择「打开」，或执行：
+产物为 `dist/bin/shareme.app`，采用 ad-hoc 签名、未公证。macOS 构建带 `private_mac_apis` 标签，使浮球背后的 WKWebView 真正透明（窗口表现与 Windows 一致）；该标签不适用于 Mac App Store 分发。Dock 图标源由 `scripts/generate-mac-icon.ps1` 基于 Windows 主图生成到 `scripts/darwin/app-icon-mac.png`（圆角方形、HIG 边距）。首次打开若被 Gatekeeper 阻止，可在 Finder 中右键选择「打开」，或执行：
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/shareme.app

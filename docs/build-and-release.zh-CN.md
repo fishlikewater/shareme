@@ -89,6 +89,8 @@ xattr -dr com.apple.quarantine /Applications/shareme.app
 
 macOS 点击 Dock 图标会打开工作台；主窗口进入全屏时浮球自动隐藏。
 
+`scripts/build.sh` 统一打包时额外生成 `shareme-darwin-*.pkg` 安装器（`pkgbuild`，安装位置 `/Applications`，双击后按引导安装，需管理员授权）；zip 与 dmg 保持原格式，zip 仍是应用内更新的安装资产。macOS 15 起应用访问局域网需「本地网络」授权，Info.plist 已声明 `NSLocalNetworkUsageDescription`，首次访问会弹授权提示。
+
 ### Linux
 
 在 Linux 主机执行：
@@ -131,7 +133,7 @@ bash ./scripts/build.sh --platform linux/amd64
 | 平台 | 产物 | 说明 |
 |------|------|------|
 | Windows amd64（ARM64 以 x64 兼容运行） | `shareme-setup-<version>.exe` | 按用户安装的 Inno Setup 安装包 |
-| macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`、`shareme-darwin-*.dmg` | `shareme.app` 采用 ad-hoc 签名，未公证 |
+| macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`、`shareme-darwin-*.dmg`、`shareme-darwin-*.pkg` | `shareme.app` 采用 ad-hoc 签名，未公证；zip 供应用内更新整包替换，pkg 为双击引导安装到 `/Applications` 的安装器（安装需管理员授权） |
 | Linux amd64 / arm64 | `shareme-linux-*.tar.gz`、`shareme-linux-*.deb` | deb 依赖 `libgtk-3-0`、`libwebkit2gtk-4.1-0` |
 
 `.github/workflows/release.yml` 在 GitHub Actions 上按矩阵构建上述平台：

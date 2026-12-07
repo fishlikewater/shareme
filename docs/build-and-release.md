@@ -89,6 +89,8 @@ xattr -dr com.apple.quarantine /Applications/shareme.app
 
 Clicking the Dock icon on macOS opens the workbench; the floating ball hides automatically while the main window is in fullscreen.
 
+`scripts/build.sh` additionally produces a `shareme-darwin-*.pkg` installer when packaging (via `pkgbuild`, installing into `/Applications`; double-click and follow the wizard, admin authorization required). The zip and dmg formats stay as before, and the zip remains the install asset for in-app updates. Since macOS 15, LAN access requires the Local Network permission; the Info.plist declares `NSLocalNetworkUsageDescription`, so the system prompts on first LAN access.
+
 ### Linux
 
 Run on a Linux host:
@@ -131,7 +133,7 @@ Release artifacts:
 | Platform | Artifact | Notes |
 |------|------|------|
 | Windows amd64 (ARM64 runs via x64 emulation) | `shareme-setup-<version>.exe` | Per-user Inno Setup installer |
-| macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`, `shareme-darwin-*.dmg` | `shareme.app` is ad-hoc signed and not notarized |
+| macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`, `shareme-darwin-*.dmg`, `shareme-darwin-*.pkg` | `shareme.app` is ad-hoc signed and not notarized; the zip is the asset for in-app whole-bundle updates, the pkg is a guided installer that installs into `/Applications` (admin authorization required) |
 | Linux amd64 / arm64 | `shareme-linux-*.tar.gz`, `shareme-linux-*.deb` | The deb depends on `libgtk-3-0` and `libwebkit2gtk-4.1-0` |
 
 `.github/workflows/release.yml` builds the platforms above as a matrix on GitHub Actions:

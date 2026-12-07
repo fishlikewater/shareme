@@ -1,29 +1,31 @@
-# 发现与配对
+[English](discovery-and-pairing.md) | [Chinese](discovery-and-pairing.zh-CN.md)
 
-本文说明局域网内设备如何互相发现、手动添加与完成配对。
+# Discovery and pairing
 
-## 自动发现
+This document explains how devices on the LAN discover each other, are added manually, and complete pairing.
 
-- 每个活动 IPv4 网卡向其子网定向广播地址发送 UDP 公告，同时向 `255.255.255.255` 广播。
-- 默认发现端口为 `19091`（`SHAREME_DISCOVERY_UDP_PORT`），公告间隔约 `2s`，实际间隔带 ±20% 抖动（`SHAREME_DISCOVERY_INTERVAL` 可调）。
-- 网卡地址变化后会立即按新目标重播公告，无需重启应用。
-- `SHAREME_DISCOVERY_BROADCAST_ADDR` 可显式指定广播目标，用于多网卡或特殊网络环境。
-- `SHAREME_DISCOVERY_LISTEN_ADDR` 控制监听地址，默认为 `:19091`。
+## Automatic discovery
 
-## 手动添加
+- Each active IPv4 interface sends UDP announcements to its subnet-directed broadcast address and also to `255.255.255.255`.
+- The default discovery port is `19091` (`SHAREME_DISCOVERY_UDP_PORT`), with an announcement interval of about `2s`; the actual interval has ±20% jitter (configurable via `SHAREME_DISCOVERY_INTERVAL`).
+- After an interface address changes, announcements are replayed immediately to the new target without restarting the app.
+- `SHAREME_DISCOVERY_BROADCAST_ADDR` explicitly specifies the broadcast target, for multi-interface or special network environments.
+- `SHAREME_DISCOVERY_LISTEN_ADDR` controls the listen address, defaulting to `:19091`.
 
-广播不可达时，在设备列表输入 `IP[:端口]` 添加设备。桌面应用先请求对端 `/peer/identity` 校验协议版本与身份，校验通过后登记为可达设备，端口缺省为 `19090`。
+## Manual add
 
-## 配对
+When broadcast is unreachable, enter `IP[:port]` in the device list to add a device. The desktop app first requests `/peer/identity` from the peer to verify the protocol version and identity; after verification the device is registered as reachable, with the port defaulting to `19090`.
 
-- 配对短码由双方 nonce 与双方设备指纹共同派生，有效期 2 分钟。
-- 入站配对请求需显式接受后才会确认；可以拒绝并重新发起。
-- 双方同时发起配对时，按 DeviceID 较小的一方收敛，避免双配对冲突。
+## Pairing
 
-## 协议版本
+- The pairing short code is derived from both parties' nonces and both device fingerprints, and is valid for 2 minutes.
+- Inbound pairing requests are only confirmed after explicit acceptance; they can be rejected and re-initiated.
+- When both sides initiate pairing simultaneously, they converge on the smaller DeviceID to avoid double-pairing conflicts.
 
-当前对端协议版本为 `2`。与旧版本不互通，收到的旧版本公告会标记为不兼容。
+## Protocol version
 
-## 局域网 REST
+The current peer protocol version is `2`. It does not interoperate with older versions; received announcements from older versions are marked incompatible.
 
-桌面应用进程内提供 HTTPS REST 接口（默认 `:52400`），使用 Bearer token 与设备 TLS 证书鉴权，端点、错误码与调用示例见[局域网 REST API](lan-api.md)。
+## LAN REST
+
+The desktop app process provides an HTTPS REST API (default `:52400`) authenticated with a Bearer token and device TLS certificates; for endpoints, error codes, and usage examples, see [LAN REST API](lan-api.md).

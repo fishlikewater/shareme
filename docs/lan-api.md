@@ -1,24 +1,26 @@
-# 局域网 REST API
+[English](lan-api.md) | [Chinese](lan-api.zh-CN.md)
 
-桌面应用在启动时额外提供一个 HTTPS REST 接口，供局域网内的受信客户端调用。接口与桌面 UI 共用同一运行时服务，不复制业务逻辑。
+# LAN REST API
 
-## 开关与配置
+At startup the desktop app additionally provides an HTTPS REST API for trusted clients on the LAN. The API shares the same runtime services as the desktop UI and does not duplicate business logic.
 
-| 环境变量 | 默认值 | 说明 |
+## Toggle and configuration
+
+| Environment variable | Default | Description |
 | --- | --- | --- |
-| `SHAREME_API_ENABLED` | `true` | 是否启动 REST 监听；`false` 时进程不监听该端口 |
-| `SHAREME_API_LISTEN_ADDR` | `:52400` | 监听地址，非法值回退默认；端口 `0` 表示随机端口（测试用） |
-| `SHAREME_API_TOKEN` | 空 | Bearer token 覆盖值；未设置时读取/生成 `<数据目录>/api-token` |
+| `SHAREME_API_ENABLED` | `true` | Whether to start the REST listener; when `false` the process does not listen on that port |
+| `SHAREME_API_LISTEN_ADDR` | `:52400` | Listen address; invalid values fall back to the default; port `0` means a random port (for tests) |
+| `SHAREME_API_TOKEN` | Empty | Bearer token override; when unset, `<data dir>/api-token` is read or generated |
 
-未设置 `SHAREME_API_TOKEN` 时，首次启动会在数据目录生成 32 字节随机 token（hex 编码，权限 `0600`），后续启动复用同一文件。修改方式：删除 `api-token` 文件后重启，或直接设置环境变量。
+When `SHAREME_API_TOKEN` is unset, the first start generates a 32-byte random token (hex-encoded, permissions `0600`) in the data directory, and later starts reuse the same file. To change it: delete the `api-token` file and restart, or set the environment variable directly.
 
-## 传输与鉴权
+## Transport and authentication
 
-- 仅提供 HTTPS（TLS 1.3），与对等设备传输复用同一套设备证书；服务端要求客户端提供任意证书（不做链校验）。
-- 除健康检查外，所有接口要求请求头 `Authorization: Bearer <token>`。
-- 鉴权失败固定返回 `401 {"error":"unauthorized"}`，不泄露细节。
+- HTTPS only (TLS 1.3), reusing the same device certificates as peer-to-peer transfer; the server requires clients to present any certificate (no chain validation).
+- Except for the health check, all endpoints require the `Authorization: Bearer <token>` header.
+- Authentication failures always return `401 {"error":"unauthorized"}` without leaking details.
 
-示例：
+Example:
 
 ```bash
 curl --cert client.crt --key client.key --cacert server.crt \
@@ -26,36 +28,36 @@ curl --cert client.crt --key client.key --cacert server.crt \
   https://192.168.1.10:52400/v1/bootstrap
 ```
 
-## 端点
+## Endpoints
 
-所有路径以 `/v1` 为前缀，响应体为 JSON。
+All paths are prefixed with `/v1`; response bodies are JSON.
 
-| 方法 | 路径 | 鉴权 | 说明 |
+| Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| GET | `/v1/health` | 否 | 存活检查，返回 `{"status":"ok"}` |
-| GET | `/v1/bootstrap` | 是 | 全量启动快照（本机、设备、配对、会话、消息、传输） |
-| GET | `/v1/identity` | 是 | 本机身份（设备 ID、名称、指纹、协议版本、TCP 端口） |
-| POST | `/v1/pairings` | 是 | 发起配对，请求体 `{"peerDeviceId":"..."}` |
-| POST | `/v1/pairings/:pairingID/confirm` | 是 | 确认已发起的配对，无请求体 |
-| POST | `/v1/peers` | 是 | 按地址添加设备，请求体 `{"address":"192.168.1.20:19090"}` |
-| POST | `/v1/peers/:peerDeviceID/messages` | 是 | 发送文本消息，请求体 `{"body":"..."}` |
-| GET | `/v1/conversations/:conversationID/messages?before=<cursor>` | 是 | 会话历史分页；`before` 为空取最新一页 |
-| DELETE | `/v1/messages/:messageID` | 是 | 删除消息，成功返回 `204` 无响应体 |
+| GET | `/v1/health` | No | Liveness check, returns `{"status":"ok"}` |
+| GET | `/v1/bootstrap` | Yes | Full startup snapshot (local identity, devices, pairings, conversations, messages, transfers) |
+| GET | `/v1/identity` | Yes | Local identity (device ID, name, fingerprint, protocol version, TCP port) |
+| POST | `/v1/pairings` | Yes | Initiate pairing, request body `{"peerDeviceId":"..."}` |
+| POST | `/v1/pairings/:pairingID/confirm` | Yes | Confirm an initiated pairing, no request body |
+| POST | `/v1/peers` | Yes | Add a device by address, request body `{"address":"192.168.1.20:19090"}` |
+| POST | `/v1/peers/:peerDeviceID/messages` | Yes | Send a text message, request body `{"body":"..."}` |
+| GET | `/v1/conversations/:conversationID/messages?before=<cursor>` | Yes | Paginated conversation history; an empty `before` returns the newest page |
+| DELETE | `/v1/messages/:messageID` | Yes | Delete a message; returns `204` with no body on success |
 
-## 错误响应
+## Error responses
 
-失败时响应体固定为 `{"error":"<code>"}`，内部错误细节只写入服务端日志。
+On failure the response body is always `{"error":"<code>"}`; internal error details are only written to server logs.
 
-| HTTP 状态 | code | 触发条件 |
+| HTTP status | code | Trigger |
 | --- | --- | --- |
-| 400 | `invalid_request` | 请求体不是合法 JSON 或必填字段为空 |
-| 401 | `unauthorized` | 缺少或错误的 Bearer token |
-| 404 | `not_found` | 配对不存在、已过期、被拒绝或被对方取代 |
-| 502 | `peer_unavailable` | 访问对端设备失败（网络不可达、对端拒绝等） |
-| 500 | `internal_error` | 本地存储或其它未分类错误 |
+| 400 | `invalid_request` | Request body is not valid JSON or a required field is empty |
+| 401 | `unauthorized` | Missing or incorrect Bearer token |
+| 404 | `not_found` | Pairing does not exist, has expired, was rejected, or was superseded by the other side |
+| 502 | `peer_unavailable` | Failed to reach the peer device (network unreachable, peer refused, etc.) |
+| 500 | `internal_error` | Local storage or other unclassified errors |
 
-## 行为说明
+## Behavior notes
 
-- 写操作与桌面 UI 完全等价：配对、收发消息都会发布事件，桌面端会实时收到更新。
-- `POST /v1/peers` 成功即把设备加入发现列表；发送消息前需先完成配对（对端被信任）。
-- 本接口不提供文件上传或按服务器本地路径发送文件，避免暴露服务器文件系统。
+- Write operations are fully equivalent to the desktop UI: pairing and messages publish events, and the desktop receives updates in real time.
+- A successful `POST /v1/peers` adds the device to the discovery list; messages require pairing first (the peer must be trusted).
+- The API does not provide file upload or sending files by server-local path, to avoid exposing the server's file system.

@@ -1,70 +1,72 @@
+[English](README.md) | [Chinese](README.zh-CN.md)
+
 # shareme
 
-shareme 是一个局域网点对点消息与文件传输桌面应用：同一网段内的多台电脑无需账号或服务器，即可互相发现、配对并发送文字与大文件。
+shareme is a peer-to-peer messaging and file transfer desktop app for the local network: computers on the same subnet can discover each other, pair, and send text and large files without accounts or a server.
 
-## 核心能力
+## Core capabilities
 
-- 局域网设备自动发现（UDP 广播）与手动添加（`IP[:端口]`）
-- 双向确认的配对流程，短码 2 分钟有效
-- 文字消息与文件传输，大文件支持本地磁盘直读的极速发送
-- 在线更新：从 GitHub Releases 检查新版本，应用内下载并校验 SHA256，确认后自动替换安装并重启（仅桌面版）
-- Wails v3 桌面壳：常驻浮球 + IM 工作台，不依赖手动打开本地网页
-- 工作台左侧列表栏可折叠为图标导航条，状态本地记忆
-- 配置与运行数据统一收敛到用户目录下的 `.shareme`
+- Automatic LAN device discovery (UDP broadcast) and manual add (`IP[:port]`)
+- Two-way confirmed pairing; the short code is valid for 2 minutes
+- Text messages and file transfer; large files stream directly from the local disk at high speed
+- Online updates: check for new versions from GitHub Releases, download in the app with SHA256 verification, then install and restart after confirmation (desktop only)
+- Wails v3 desktop shell: an always-available floating ball plus an IM workbench, with no need to open a local web page manually
+- The workbench sidebar can collapse into an icon navigation rail; the state is remembered locally
+- Configuration and runtime data are consolidated under `.shareme` in the user's home directory
 
-## 桌面形态
+## Desktop form
 
-- 启动后显示可拖拽浮球：双击打开或隐藏工作台；右键菜单与系统托盘提供打开工作台、显示浮球、退出等入口。
-- 浮球拖到屏幕边缘 24 DIP 内释放会吸附为细条（左/右/顶），位置与形态写入 `ui-state.json`，重启后恢复；条体颜色反映空闲、在线、传输中状态。
-- 工作台为 IM 双栏布局：左侧为会话/设备/添加/设置列表栏，右侧聊天区展示文字与文件气泡；导航条上的折叠按钮可收起列表栏，仅保留图标导航。
-- 关闭工作台只隐藏窗口，进程与浮球保留。平台差异（全屏隐藏浮球、macOS Dock、Linux 托盘依赖）与细节见[构建与发布](docs/build-and-release.md)。
+- After launch, a draggable floating ball appears: double-click it to open or hide the workbench; the right-click menu and the system tray provide entries to open the workbench, show the ball, and exit.
+- Releasing the ball within 24 DIP of a screen edge snaps it into a thin strip (left/right/top); the position and form are stored in `ui-state.json` and restored on restart; the strip color reflects idle, online, and transferring states.
+- The workbench uses an IM two-column layout: the left sidebar holds conversations, devices, add, and settings; the right chat area shows text and file bubbles; the collapse button on the navigation rail hides the sidebar and keeps only the icon navigation.
+- Closing the workbench only hides the window; the process and the floating ball stay alive. Platform differences (floating ball hidden in fullscreen, macOS Dock, Linux tray dependency) and details are covered in [Build and release](docs/build-and-release.md).
 
-## 快速开始
+## Quick start
 
-要求：Go 1.27.x、Node.js 22、Git；Windows 需要 WebView2 Runtime，macOS 需要 Xcode Command Line Tools，Linux 需要 GTK3/WebKitGTK 开发包。
+Requirements: Go 1.27.x, Node.js 22, Git; Windows requires the WebView2 Runtime, macOS requires Xcode Command Line Tools, and Linux requires the GTK3/WebKitGTK development packages.
 
 ```powershell
-# Windows：构建桌面应用 → dist\bin\shareme.exe
+# Windows: build the desktop app -> dist\bin\shareme.exe
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform windows/amd64
 ```
 
 ```bash
-# macOS / Linux：构建桌面应用
+# macOS / Linux: build the desktop app
 bash ./scripts/build-desktop.sh darwin/universal
 bash ./scripts/build-desktop.sh linux/amd64
 ```
 
-验证：
+Verification:
 
 ```bash
 cd frontend && npm test && npm run build
 cd ../backend && go test -count=1 ./...
 ```
 
-安装包、统一打包与 GitHub 发布流程见[构建与发布](docs/build-and-release.md)。
+For the installer, unified packaging, and the GitHub release process, see [Build and release](docs/build-and-release.md).
 
-## 技术栈
+## Tech stack
 
-- 后端：Go 1.27、Wails v3、SQLite
-- 前端：React 18、TypeScript、Vite、Vitest、Testing Library
-- 桌面：Wails v3 浮球 + 工作台（Windows 使用 WebView2，Linux 使用 GTK3）
+- Backend: Go 1.27, Wails v3, SQLite
+- Frontend: React 18, TypeScript, Vite, Vitest, Testing Library
+- Desktop: Wails v3 floating ball + workbench (WebView2 on Windows, GTK3 on Linux)
 
-## 仓库结构
+## Repository layout
 
-- `backend/`：Go 桌面宿主、运行时核心与 SQLite 存储
-- `frontend/`：React 工作台与浮球页面
-- `scripts/`：桌面与安装包构建、ioc 生成脚本
-- `docs/`：构建发布、运行排查、发现配对与局域网 API 文档
-- `.github/workflows/`：GitHub Actions 多平台发布
-- `AGENTS.md`：协作约定与开发流程入口
+- `backend/`: Go desktop host, runtime core, and SQLite storage
+- `frontend/`: React workbench and floating ball pages
+- `scripts/`: desktop and installer build scripts, ioc generation
+- `docs/`: build and release, runtime troubleshooting, discovery and pairing, and LAN API documentation
+- `.github/workflows/`: multi-platform GitHub Actions release
+- `AGENTS.md`: collaboration conventions and development workflow entry point
 
-## 文档
+## Documentation
 
-- [构建与发布](docs/build-and-release.md)
-- [运行数据与排查](docs/runtime-and-troubleshooting.md)
-- [发现与配对](docs/discovery-and-pairing.md)
-- [局域网 REST API](docs/lan-api.md)
+- [Build and release](docs/build-and-release.md)
+- [Runtime data and troubleshooting](docs/runtime-and-troubleshooting.md)
+- [Discovery and pairing](docs/discovery-and-pairing.md)
+- [LAN REST API](docs/lan-api.md)
 
-## 当前边界
+## Current scope
 
-仅支持局域网内点对点传输：不包含离线消息、跨网段穿透与账号体系。
+LAN-only peer-to-peer transfer: no offline messages, cross-subnet traversal, or account system.

@@ -1572,8 +1572,9 @@ func TestHeartbeatMarksTrustedPeerReachableWithoutUserTraffic(t *testing.T) {
 	if len(bootstrap.Peers) != 1 || !bootstrap.Peers[0].Reachable {
 		t.Fatalf("expected peer to recover reachable state, got %#v", bootstrap.Peers)
 	}
-	if transport.heartbeatPeer.PinnedFingerprint != "fingerprint-f" {
-		t.Fatalf("expected heartbeat to use pinned fingerprint, got %#v", transport.heartbeatPeer)
+	heartbeatPeer, _ := transport.heartbeatSnapshot()
+	if heartbeatPeer.PinnedFingerprint != "fingerprint-f" {
+		t.Fatalf("expected heartbeat to use pinned fingerprint, got %#v", heartbeatPeer)
 	}
 }
 
@@ -1691,7 +1692,7 @@ func TestHeartbeatFailureThresholdMarksPeerUnreachable(t *testing.T) {
 	go svc.RunHeartbeatLoop(ctx)
 
 	waitForCondition(t, 300*time.Millisecond, func() bool {
-		if transport.heartbeatCalls < 2 {
+		if _, calls := transport.heartbeatSnapshot(); calls < 2 {
 			return false
 		}
 		bootstrap, err := svc.Bootstrap()
@@ -2098,6 +2099,7 @@ func TestSendFileThrottlesIntermediateTransferSnapshots(t *testing.T) {
 		Events: publisher,
 	})
 
+	startedAt := time.Now()
 	if _, err := svc.SendFile(
 		context.Background(),
 		conversationIDForPeer(t, db, "peer-6"),
@@ -2108,8 +2110,17 @@ func TestSendFileThrottlesIntermediateTransferSnapshots(t *testing.T) {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
 
-	if got := publisher.CountTransferState("sending"); got > 3 {
-		t.Fatalf("expected sending events to stay on time cadence for a fast stream, got %d events: %#v", got, publisher.events)
+	// 事件应遵守时间节流节奏；上限按实际传输耗时推导，避免在 -race 或
+	// 高负载下把变慢的流误判为事件风暴。
+	maxSendingEvents := int(time.Since(startedAt)/transferEventMinInterval) + 4
+	if got := publisher.CountTransferState("sending"); got > maxSendingEvents {
+		t.Fatalf(
+			"expected sending events to respect time cadence (%d allowed over %s), got %d events: %#v",
+			maxSendingEvents,
+			time.Since(startedAt),
+			got,
+			publisher.events,
+		)
 	}
 	foundEarlyIntermediate := false
 	for _, event := range publisher.events {
@@ -4599,6 +4610,7 @@ type fakePeerTransport struct {
 	identityErr                       error
 	identityAddr                      string
 	sendTextErr                       error
+	heartbeatMu                       sync.Mutex
 	heartbeatPeer                     discovery.PeerRecord
 	sendHeartbeatErr                  error
 	heartbeatCalls                    int
@@ -4668,12 +4680,22 @@ func (f *fakePeerTransport) SendHeartbeat(
 	peer discovery.PeerRecord,
 	_ protocol.HeartbeatRequest,
 ) (protocol.HeartbeatResponse, error) {
+	f.heartbeatMu.Lock()
 	f.heartbeatPeer = peer
 	f.heartbeatCalls++
-	if f.sendHeartbeatErr != nil {
-		return protocol.HeartbeatResponse{}, f.sendHeartbeatErr
+	err := f.sendHeartbeatErr
+	response := f.heartbeatResponse
+	f.heartbeatMu.Unlock()
+	if err != nil {
+		return protocol.HeartbeatResponse{}, err
 	}
-	return f.heartbeatResponse, nil
+	return response, nil
+}
+
+func (f *fakePeerTransport) heartbeatSnapshot() (discovery.PeerRecord, int) {
+	f.heartbeatMu.Lock()
+	defer f.heartbeatMu.Unlock()
+	return f.heartbeatPeer, f.heartbeatCalls
 }
 
 func (f *fakePeerTransport) StartTransferSession(
@@ -4692,8 +4714,8 @@ func (f *fakePeerTransport) UploadTransferPart(
 	request protocol.TransferPartRequest,
 	content io.Reader,
 ) (protocol.TransferPartResponse, error) {
-	f.filePeer = peer
 	f.uploadMu.Lock()
+	f.filePeer = peer
 	f.activePartUploads++
 	if f.activePartUploads > f.maxActivePartUploads {
 		f.maxActivePartUploads = f.activePartUploads
@@ -4712,7 +4734,9 @@ func (f *fakePeerTransport) UploadTransferPart(
 	if _, err := io.ReadAll(content); err != nil {
 		return protocol.TransferPartResponse{}, err
 	}
+	f.uploadMu.Lock()
 	f.uploadedParts = append(f.uploadedParts, request)
+	f.uploadMu.Unlock()
 	return protocol.TransferPartResponse{
 		SessionID:     request.SessionID,
 		PartIndex:     request.PartIndex,

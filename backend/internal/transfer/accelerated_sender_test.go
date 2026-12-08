@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +74,285 @@ func TestAcceleratedStripingControllerNeedsTwoThroughputDeclinesBeforeStepDown(t
 	}); next != 1 {
 		t.Fatalf("expected repeated throughput decline to scale down to 1, got %d", next)
 	}
+}
+
+func TestAcceleratedSenderStreamsFromOSFile(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 640)
+	sourcePath := filepath.Join(t.TempDir(), "source.bin")
+	if err := os.WriteFile(sourcePath, payload, 0o600); err != nil {
+		t.Fatalf("write source file: %v", err)
+	}
+	file, err := os.Open(sourcePath)
+	if err != nil {
+		t.Fatalf("open source file: %v", err)
+	}
+	defer file.Close()
+
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "payload.bin", int64(len(payload)), 1024)
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+
+	address := startAcceleratedTestListener(t, receiver, "session-file", "token-file")
+	sender := NewAcceleratedSender(
+		func(ctx context.Context, _ int, _ protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		},
+		NewAcceleratedStripingController(2, 4),
+	)
+
+	if err := sender.Send(context.Background(), file, int64(len(payload)), protocol.AcceleratedPrepareResponse{
+		SessionID:      "session-file",
+		TransferToken:  "token-file",
+		ChunkSize:      1024,
+		InitialStripes: 2,
+		MaxStripes:     4,
+	}); err != nil {
+		t.Fatalf("accelerated send from os file: %v", err)
+	}
+
+	waitForAcceleratedReceiverBytes(t, receiver, int64(len(payload)))
+	finalPath, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload))
+	if err != nil {
+		t.Fatalf("complete accelerated receive: %v", err)
+	}
+	content, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read final file: %v", err)
+	}
+	if !bytes.Equal(content, payload) {
+		t.Fatalf("received payload mismatch: got %d bytes", len(content))
+	}
+}
+
+func TestAcceleratedSenderStreamingUsesPersistentLanes(t *testing.T) {
+	payload := bytes.Repeat([]byte("streaming-lane-"), 512)
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "payload.bin", int64(len(payload)), 1024)
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+	address := startAcceleratedTestListener(t, receiver, "session-stream", "token-stream")
+
+	var dialCount atomic.Int32
+	sender := NewAcceleratedSender(
+		func(ctx context.Context, _ int, _ protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+			dialCount.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		},
+		NewAcceleratedStripingController(2, 2),
+	)
+
+	if err := sender.Send(context.Background(), bytes.NewReader(payload), int64(len(payload)), protocol.AcceleratedPrepareResponse{
+		SessionID:             "session-stream",
+		TransferToken:         "token-stream",
+		ChunkSize:             1024,
+		InitialStripes:        2,
+		MaxStripes:            2,
+		MaxInFlightBytes:      4096,
+		AdaptivePolicyVersion: SessionStreamingPolicyVersion,
+	}); err != nil {
+		t.Fatalf("accelerated streaming send: %v", err)
+	}
+
+	waitForAcceleratedReceiverBytes(t, receiver, int64(len(payload)))
+	finalPath, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload))
+	if err != nil {
+		t.Fatalf("complete accelerated receive: %v", err)
+	}
+	content, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read final file: %v", err)
+	}
+	if !bytes.Equal(content, payload) {
+		t.Fatalf("received payload mismatch: got %d bytes", len(content))
+	}
+	if got := dialCount.Load(); got > 2 {
+		t.Fatalf("expected persistent lanes to dial at most twice, got %d", got)
+	}
+}
+
+func TestAcceleratedSenderStreamingPipelinesFrames(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen scripted receiver: %v", err)
+	}
+	defer listener.Close()
+
+	serverErrCh := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErrCh <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := ReadAcceleratedHello(conn); err != nil {
+			serverErrCh <- err
+			return
+		}
+		var acks []AcceleratedAckFrame
+		for index := 0; index < 2; index++ {
+			offset, length, err := ReadAcceleratedDataFrameHeader(conn)
+			if err != nil {
+				serverErrCh <- err
+				return
+			}
+			if _, err := io.CopyN(io.Discard, conn, length); err != nil {
+				serverErrCh <- err
+				return
+			}
+			acks = append(acks, AcceleratedAckFrame{Offset: offset, Length: length})
+		}
+		for _, ack := range acks {
+			if err := WriteAcceleratedAckFrame(conn, ack); err != nil {
+				serverErrCh <- err
+				return
+			}
+		}
+		serverErrCh <- nil
+	}()
+
+	sender := NewAcceleratedSender(
+		func(ctx context.Context, _ int, _ protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", listener.Addr().String())
+		},
+		NewAcceleratedStripingController(1, 1),
+	)
+
+	sendErrCh := make(chan error, 1)
+	go func() {
+		sendErrCh <- sender.Send(context.Background(), bytes.NewReader([]byte("abcdefgh")), 8, protocol.AcceleratedPrepareResponse{
+			SessionID:             "session-pipe",
+			TransferToken:         "token-pipe",
+			ChunkSize:             4,
+			InitialStripes:        1,
+			MaxStripes:            1,
+			MaxInFlightBytes:      16,
+			AdaptivePolicyVersion: SessionStreamingPolicyVersion,
+		})
+	}()
+
+	select {
+	case err := <-sendErrCh:
+		if err != nil {
+			t.Fatalf("streaming send error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected sender to pipeline the second frame before the first ack")
+	}
+	if err := <-serverErrCh; err != nil {
+		t.Fatalf("scripted receiver error = %v", err)
+	}
+}
+
+type dropAfterFirstWriteConn struct {
+	net.Conn
+	writes int
+}
+
+func (c *dropAfterFirstWriteConn) Write(p []byte) (int, error) {
+	c.writes++
+	if c.writes > 1 {
+		_ = c.Conn.Close()
+		return 0, io.ErrClosedPipe
+	}
+	return c.Conn.Write(p)
+}
+
+func TestAcceleratedSenderStreamingRetriesDroppedLane(t *testing.T) {
+	payload := bytes.Repeat([]byte("lane-drop-"), 128)
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "payload.bin", int64(len(payload)), 1024)
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+	address := startAcceleratedTestListener(t, receiver, "session-drop", "token-drop")
+
+	var dialCount atomic.Int32
+	sender := NewAcceleratedSender(
+		func(ctx context.Context, _ int, _ protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+			if err != nil {
+				return nil, err
+			}
+			if dialCount.Add(1) == 1 {
+				return &dropAfterFirstWriteConn{Conn: conn}, nil
+			}
+			return conn, nil
+		},
+		NewAcceleratedStripingController(1, 1),
+	)
+
+	if err := sender.Send(context.Background(), bytes.NewReader(payload), int64(len(payload)), protocol.AcceleratedPrepareResponse{
+		SessionID:             "session-drop",
+		TransferToken:         "token-drop",
+		ChunkSize:             1024,
+		InitialStripes:        1,
+		MaxStripes:            1,
+		MaxInFlightBytes:      2048,
+		AdaptivePolicyVersion: SessionStreamingPolicyVersion,
+	}); err != nil {
+		t.Fatalf("accelerated streaming send with lane drop: %v", err)
+	}
+
+	waitForAcceleratedReceiverBytes(t, receiver, int64(len(payload)))
+	if _, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload)); err != nil {
+		t.Fatalf("complete accelerated receive: %v", err)
+	}
+	if got := dialCount.Load(); got < 2 {
+		t.Fatalf("expected lane retry to redial, got %d dials", got)
+	}
+}
+
+func TestAcceleratedSenderStreamingHandlesFastAcks(t *testing.T) {
+	// net.Pipe 是同步管道：对端在写入返回前就可能回 ACK，能确定性暴露
+	// “期望登记晚于 ACK 到达” 的竞态。
+	clientEnd, serverEnd := net.Pipe()
+	defer serverEnd.Close()
+
+	peerDone := make(chan struct{})
+	go func() {
+		defer close(peerDone)
+		if _, err := ReadAcceleratedHello(serverEnd); err != nil {
+			return
+		}
+		for {
+			offset, length, err := ReadAcceleratedDataFrameHeader(serverEnd)
+			if err != nil {
+				return
+			}
+			if _, err := io.CopyN(io.Discard, serverEnd, length); err != nil {
+				return
+			}
+			if err := WriteAcceleratedAckFrame(serverEnd, AcceleratedAckFrame{Offset: offset, Length: length}); err != nil {
+				return
+			}
+		}
+	}()
+
+	sender := NewAcceleratedSender(
+		func(context.Context, int, protocol.AcceleratedPrepareResponse) (net.Conn, error) {
+			return clientEnd, nil
+		},
+		NewAcceleratedStripingController(1, 1),
+	)
+
+	payload := bytes.Repeat([]byte("fast-ack-"), 20)
+	if err := sender.Send(context.Background(), bytes.NewReader(payload), int64(len(payload)), protocol.AcceleratedPrepareResponse{
+		SessionID:             "session-fast-ack",
+		TransferToken:         "token-fast-ack",
+		ChunkSize:             8,
+		InitialStripes:        1,
+		MaxStripes:            1,
+		MaxInFlightBytes:      16,
+		AdaptivePolicyVersion: SessionStreamingPolicyVersion,
+	}); err != nil {
+		t.Fatalf("streaming send against fast ack peer: %v", err)
+	}
+	<-peerDone
 }
 
 func TestAcceleratedSenderStreamsFileThroughDedicatedTCPListener(t *testing.T) {

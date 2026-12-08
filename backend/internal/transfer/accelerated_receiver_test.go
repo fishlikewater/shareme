@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -274,16 +275,16 @@ func TestAcceleratedReceiverCleanupWaitsForInflightFrameAndRejectsAck(t *testing
 	}
 	defer receiver.Cleanup()
 
-	originalWriteAt := acceleratedReceiverWriteAt
+	originalStream := acceleratedReceiverStreamFrame
 	writeStarted := make(chan struct{})
 	releaseWrite := make(chan struct{})
-	acceleratedReceiverWriteAt = func(file *os.File, chunk []byte, offset int64) (int, error) {
+	acceleratedReceiverStreamFrame = func(conn io.Reader, file *os.File, offset, length int64) error {
 		close(writeStarted)
 		<-releaseWrite
-		return file.WriteAt(chunk, offset)
+		return streamConnToFileRange(conn, file, offset, length)
 	}
 	t.Cleanup(func() {
-		acceleratedReceiverWriteAt = originalWriteAt
+		acceleratedReceiverStreamFrame = originalStream
 	})
 
 	serverConn, clientConn := net.Pipe()
@@ -294,12 +295,14 @@ func TestAcceleratedReceiverCleanupWaitsForInflightFrameAndRejectsAck(t *testing
 		serveErrCh <- receiver.ServeLane(context.Background(), 0, serverConn)
 	}()
 
-	if err := WriteAcceleratedDataFrame(clientConn, AcceleratedDataFrame{
-		Offset:  0,
-		Payload: payload,
-	}); err != nil {
-		t.Fatalf("write accelerated data frame: %v", err)
-	}
+	// 流式接收在钩子放行后才消费 payload，net.Pipe 无缓冲，写必须异步。
+	writeErrCh := make(chan error, 1)
+	go func() {
+		writeErrCh <- WriteAcceleratedDataFrame(clientConn, AcceleratedDataFrame{
+			Offset:  0,
+			Payload: payload,
+		})
+	}()
 
 	select {
 	case <-writeStarted:
@@ -320,6 +323,9 @@ func TestAcceleratedReceiverCleanupWaitsForInflightFrameAndRejectsAck(t *testing
 
 	close(releaseWrite)
 
+	if err := <-writeErrCh; err != nil {
+		t.Fatalf("write accelerated data frame: %v", err)
+	}
 	if err := <-cleanupErrCh; err != nil {
 		t.Fatalf("Cleanup() error = %v", err)
 	}
@@ -575,6 +581,110 @@ func TestAcceleratedReceiverCompleteBlocksLateFramesAndSecondCompleteDuringFinal
 	}
 	if string(content) != string(payload) {
 		t.Fatalf("expected final payload to remain unchanged, got %q", string(content))
+	}
+}
+
+func TestAcceleratedReceiverStreamsDuplicateFrameWithoutDesync(t *testing.T) {
+	payload := []byte("hello world!")
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "dup.txt", int64(len(payload)), 6)
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- receiver.ServeLane(context.Background(), 0, serverConn)
+	}()
+
+	frames := []AcceleratedDataFrame{
+		{Offset: 0, Payload: []byte("hello ")},
+		{Offset: 0, Payload: []byte("hello ")}, // 幂等重发
+		{Offset: 6, Payload: []byte("world!")},
+	}
+	for _, frame := range frames {
+		if err := WriteAcceleratedDataFrame(clientConn, frame); err != nil {
+			t.Fatalf("write frame: %v", err)
+		}
+		ack, err := ReadAcceleratedAckFrame(clientConn)
+		if err != nil {
+			t.Fatalf("read ack for duplicate-frame stream: %v", err)
+		}
+		if ack.Offset != frame.Offset || ack.Length != int64(len(frame.Payload)) {
+			t.Fatalf("unexpected ack: %#v", ack)
+		}
+	}
+	_ = clientConn.Close()
+	if err := <-serveErrCh; err != nil {
+		t.Fatalf("ServeLane() error = %v", err)
+	}
+
+	acknowledgeAcceleratedTestFrames(t, receiver, map[int64]int64{
+		0: int64(len("hello ")),
+		6: int64(len("world!")),
+	})
+	finalPath, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload))
+	if err != nil {
+		t.Fatalf("complete after duplicate frame: %v", err)
+	}
+	content, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read final file: %v", err)
+	}
+	if string(content) != string(payload) {
+		t.Fatalf("unexpected committed payload: %q", string(content))
+	}
+}
+
+func TestAcceleratedReceiverSlowPayloadNotBoundByIdleTimeout(t *testing.T) {
+	payload := []byte("slow-net")
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "slow.txt", int64(len(payload)), int64(len(payload)))
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+	receiver.SetLaneIdleTimeout(80 * time.Millisecond)
+
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- receiver.ServeLane(context.Background(), 0, serverConn)
+	}()
+
+	writeDone := make(chan error, 1)
+	go func() {
+		if err := WriteAcceleratedDataFrameHeader(clientConn, 0, int64(len(payload))); err != nil {
+			writeDone <- err
+			return
+		}
+		time.Sleep(300 * time.Millisecond) // 帧头之后 payload 迟到，超出空闲上限
+		_, err := clientConn.Write(payload)
+		writeDone <- err
+	}()
+
+	if err := clientConn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	ack, err := ReadAcceleratedAckFrame(clientConn)
+	if err != nil {
+		t.Fatalf("expected slow payload to be accepted, got ack error: %v", err)
+	}
+	if ack.Offset != 0 || ack.Length != int64(len(payload)) {
+		t.Fatalf("unexpected ack: %#v", ack)
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatalf("slow payload write error: %v", err)
+	}
+	_ = clientConn.Close()
+	if err := <-serveErrCh; err != nil {
+		t.Fatalf("ServeLane() error = %v", err)
+	}
+	acknowledgeAcceleratedTestFrames(t, receiver, map[int64]int64{0: int64(len(payload))})
+	if _, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload)); err != nil {
+		t.Fatalf("complete after slow payload: %v", err)
 	}
 }
 

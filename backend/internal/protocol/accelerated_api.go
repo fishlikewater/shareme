@@ -10,6 +10,9 @@ type AcceleratedPrepareRequest struct {
 	FileSize       int64  `json:"fileSize"`
 	FileSHA256     string `json:"fileSha256"`
 	AgentTCPPort   int    `json:"agentTcpPort"`
+	// MaxChunkBytes 声明发送端可处理的最大数据帧 payload；缺省（旧端）视为
+	// 旧的 16MB 上限，接收端据此协商分片大小。
+	MaxChunkBytes int64 `json:"maxChunkBytes,omitempty"`
 }
 
 type AcceleratedPrepareResponse struct {

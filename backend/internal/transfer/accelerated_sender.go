@@ -184,6 +184,9 @@ func (s *AcceleratedSender) Send(
 	if chunkSize <= 0 {
 		chunkSize = acceleratedDefaultChunkSize
 	}
+	if chunkSize > AcceleratedMaxPayloadBytes {
+		return fmt.Errorf("chunk size %d exceeds local payload cap %d", chunkSize, AcceleratedMaxPayloadBytes)
+	}
 	ackTimeout := time.Duration(prepare.AckTimeoutMillis) * time.Millisecond
 	if ackTimeout <= 0 {
 		ackTimeout = acceleratedDefaultAckTimeout
@@ -191,6 +194,10 @@ func (s *AcceleratedSender) Send(
 	controller := s.controller
 	if controller == nil {
 		controller = NewAcceleratedStripingController(prepare.InitialStripes, prepare.MaxStripes)
+	}
+
+	if SessionPolicySupportsStreaming(prepare.AdaptivePolicyVersion) {
+		return s.sendStreaming(ctx, source, prepare, chunkSize, ackTimeout, controller, totalSize)
 	}
 
 	offset := int64(0)
@@ -302,8 +309,9 @@ func (s *AcceleratedSender) Send(
 }
 
 // sendChunkWithRetry 对单个 chunk 的连接/流阶段失败做有限次重试：每次重试
-// 重建连接重发同一 offset，接收端对已提交 offset 幂等（直接回 ACK），重发
-// 安全。本地源文件读取失败不重试，立即返回。
+// 重建连接重发同一 offset，接收端对已提交 offset 幂等（消费 payload 后直接
+// 回 ACK），重发安全。流式数据面下源读取与网络错误无法可靠区分，统一按
+// 可重试的传输错误处理并受重试上限约束。
 func (s *AcceleratedSender) sendChunkWithRetry(
 	ctx context.Context,
 	source io.ReaderAt,
@@ -365,20 +373,18 @@ func (s *AcceleratedSender) sendChunk(
 		return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseStream, Err: err}
 	}
 
-	buffer := make([]byte, int(length))
-	readBytes, err := source.ReadAt(buffer, offset)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseSource, Err: err}
-	}
-	if int64(readBytes) != length {
-		return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseSource, Err: io.ErrUnexpectedEOF}
-	}
-
 	chunkStartedAt := time.Now()
-	if err := WriteAcceleratedDataFrame(conn, AcceleratedDataFrame{
-		Offset:  offset,
-		Payload: buffer[:readBytes],
-	}); err != nil {
+	if err := WriteAcceleratedDataFrameHeader(conn, offset, length); err != nil {
+		return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseStream, Err: err}
+	}
+	if laneFile, ok := prepareStreamFile(source); ok {
+		defer laneFile.Close()
+		// Linux/macOS 上 TCPConn.ReadFrom(io.LimitReader(*os.File)) 走
+		// sendfile；其余平台回退为流式拷贝，不再整块分配 chunk 缓冲。
+		if err := streamFileRangeToConn(conn, laneFile, offset, length); err != nil {
+			return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseStream, Err: err}
+		}
+	} else if _, err := io.Copy(conn, io.NewSectionReader(source, offset, length)); err != nil {
 		return acceleratedChunkResult{}, &AcceleratedSendError{Phase: AcceleratedSendPhaseStream, Err: err}
 	}
 
@@ -399,7 +405,7 @@ func (s *AcceleratedSender) sendChunk(
 			Err:   fmt.Errorf("read receiver ack: %w", err),
 		}
 	}
-	if ack.Offset != offset || ack.Length != int64(readBytes) {
+	if ack.Offset != offset || ack.Length != length {
 		return acceleratedChunkResult{}, &AcceleratedSendError{
 			Phase: AcceleratedSendPhaseStream,
 			Err: fmt.Errorf(
@@ -410,7 +416,7 @@ func (s *AcceleratedSender) sendChunk(
 		}
 	}
 	if s.onChunkCommitted != nil {
-		s.onChunkCommitted(int64(readBytes))
+		s.onChunkCommitted(length)
 	}
 	return acceleratedChunkResult{
 		ackLatency: time.Since(ackStartedAt),

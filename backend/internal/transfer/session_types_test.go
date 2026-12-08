@@ -1,6 +1,39 @@
 package transfer
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
+
+func TestRecommendedSessionChunkSizeRespectsNegotiatedCap(t *testing.T) {
+	fileSize := int64(20 << 30)
+	initial, _ := RecommendedSessionParallelism(fileSize)
+
+	if chunkSize := RecommendedSessionChunkSizeWithCap(fileSize, initial, AcceleratedMaxPayloadBytes); chunkSize != DefaultSessionChunkSize {
+		t.Fatalf("expected negotiated cap %d to bound huge files, got %d", DefaultSessionChunkSize, chunkSize)
+	}
+	if chunkSize := RecommendedSessionChunkSizeWithCap(fileSize, initial, 8<<20); chunkSize != 8<<20 {
+		t.Fatalf("expected 8MB negotiated cap, got %d", chunkSize)
+	}
+	if chunkSize := RecommendedSessionChunkSizeWithCap(fileSize, initial, AcceleratedMaxPayloadBytes*4); chunkSize != DefaultSessionChunkSize {
+		t.Fatalf("expected over-cap negotiation to clamp to %d, got %d", DefaultSessionChunkSize, chunkSize)
+	}
+
+	chunkSize, _, _ := ClampSessionProfileWithCap(AcceleratedMaxPayloadBytes*2, 0, 0, 16<<20)
+	if chunkSize != 16<<20 {
+		t.Fatalf("expected clamp to negotiated cap 16MB, got %d", chunkSize)
+	}
+}
+
+func TestAcceleratedDataFrameHeaderEnforcesPayloadCap(t *testing.T) {
+	var buffer bytes.Buffer
+	if err := WriteAcceleratedDataFrameHeader(&buffer, 0, AcceleratedMaxPayloadBytes); err != nil {
+		t.Fatalf("expected cap-sized header to pass, got %v", err)
+	}
+	if err := WriteAcceleratedDataFrameHeader(&buffer, 0, AcceleratedMaxPayloadBytes+1); err == nil {
+		t.Fatal("expected over-cap payload length to be rejected")
+	}
+}
 
 func TestRecommendedSessionProfileKeepsEnoughChunksInFlight(t *testing.T) {
 	fileSize := int64(64 << 20)

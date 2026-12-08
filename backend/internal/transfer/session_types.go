@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	DefaultSessionChunkSize          int64 = 8 << 20
+	DefaultSessionChunkSize          int64 = 32 << 20
 	DefaultSessionInitialParallelism       = 2
 	DefaultSessionMaxParallelism           = 16
 	SessionAdaptivePolicyVersion           = "v2-lan-fast"
@@ -24,20 +24,34 @@ type CompletedPart struct {
 }
 
 func RecommendedSessionProfile(fileSize int64) (chunkSize int64, initial int, max int) {
+	return RecommendedSessionProfileWithCap(fileSize, DefaultSessionChunkSize)
+}
+
+// RecommendedSessionProfileWithCap 与 RecommendedSessionProfile 相同，但分片
+// 上限由调用方给出（协商结果），仍受 DefaultSessionChunkSize 封顶。
+func RecommendedSessionProfileWithCap(fileSize int64, maxChunk int64) (chunkSize int64, initial int, max int) {
 	initial, max = RecommendedSessionParallelism(fileSize)
-	chunkSize = RecommendedSessionChunkSize(fileSize, initial)
+	chunkSize = recommendedSessionChunkSize(fileSize, initial, maxChunk)
 	return chunkSize, initial, max
 }
 
 func ClampSessionProfile(chunkSize int64, initial int, max int) (int64, int, int) {
+	return ClampSessionProfileWithCap(chunkSize, initial, max, DefaultSessionChunkSize)
+}
+
+// ClampSessionProfileWithCap 在协商上限 maxChunk 内约束远端建议的分片大小。
+func ClampSessionProfileWithCap(chunkSize int64, initial int, max int, maxChunk int64) (int64, int, int) {
+	if maxChunk <= 0 || maxChunk > DefaultSessionChunkSize {
+		maxChunk = DefaultSessionChunkSize
+	}
 	if chunkSize <= 0 {
-		chunkSize = DefaultSessionChunkSize
+		chunkSize = maxChunk
 	}
 	if chunkSize < sessionMinChunkSize {
 		chunkSize = sessionMinChunkSize
 	}
-	if chunkSize > DefaultSessionChunkSize {
-		chunkSize = DefaultSessionChunkSize
+	if chunkSize > maxChunk {
+		chunkSize = maxChunk
 	}
 	if chunkSize > sessionMinChunkSize {
 		chunkSize = roundDownChunkSize(chunkSize, sessionChunkGranularity)
@@ -97,6 +111,18 @@ func RecommendedSessionParallelism(fileSize int64) (initial int, max int) {
 }
 
 func RecommendedSessionChunkSize(fileSize int64, initial int) int64 {
+	return recommendedSessionChunkSize(fileSize, initial, DefaultSessionChunkSize)
+}
+
+// RecommendedSessionChunkSizeWithCap 按协商上限 maxChunk 计算分片大小。
+func RecommendedSessionChunkSizeWithCap(fileSize int64, initial int, maxChunk int64) int64 {
+	return recommendedSessionChunkSize(fileSize, initial, maxChunk)
+}
+
+func recommendedSessionChunkSize(fileSize int64, initial int, maxChunk int64) int64 {
+	if maxChunk <= 0 || maxChunk > DefaultSessionChunkSize {
+		maxChunk = DefaultSessionChunkSize
+	}
 	if initial <= 0 {
 		initial = DefaultSessionInitialParallelism
 	}
@@ -113,8 +139,8 @@ func RecommendedSessionChunkSize(fileSize int64, initial int) int64 {
 	if chunkSize < sessionMinChunkSize {
 		chunkSize = sessionMinChunkSize
 	}
-	if chunkSize > DefaultSessionChunkSize {
-		chunkSize = DefaultSessionChunkSize
+	if chunkSize > maxChunk {
+		chunkSize = maxChunk
 	}
 	if chunkSize > sessionMinChunkSize {
 		chunkSize = roundDownChunkSize(chunkSize, sessionChunkGranularity)
@@ -142,6 +168,15 @@ func SuggestedSessionParallelismFloor(initial int) int {
 
 func SessionPolicySupportsFastPath(version string) bool {
 	return strings.EqualFold(strings.TrimSpace(version), SessionAdaptivePolicyVersion)
+}
+
+// SessionStreamingPolicyVersion 表示接收端支持长连接多帧流水：每 lane 一条
+// 持久连接、同一连接允许多个未确认帧。
+const SessionStreamingPolicyVersion = "v3-lan-stream"
+
+// SessionPolicySupportsStreaming 判断 prepare 响应是否启用流水发送模式。
+func SessionPolicySupportsStreaming(version string) bool {
+	return strings.EqualFold(strings.TrimSpace(version), SessionStreamingPolicyVersion)
 }
 
 func roundDownChunkSize(value int64, granularity int64) int64 {

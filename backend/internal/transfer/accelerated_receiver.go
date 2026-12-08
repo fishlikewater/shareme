@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"time"
 )
 
 type acceleratedWindow struct {
@@ -29,6 +30,8 @@ type AcceleratedReceiver struct {
 	closing    bool
 	finalizing bool
 
+	laneIdleTimeout time.Duration
+
 	mu               sync.Mutex
 	idle             *sync.Cond
 	windows          map[int64]int64
@@ -45,6 +48,9 @@ var (
 	acceleratedReceiverHashFile  = acceleratedFileSHA256Hex
 	acceleratedReceiverWriteAt   = func(file *os.File, payload []byte, offset int64) (int, error) {
 		return file.WriteAt(payload, offset)
+	}
+	acceleratedReceiverStreamFrame = func(conn io.Reader, file *os.File, offset, length int64) error {
+		return streamConnToFileRange(conn, file, offset, length)
 	}
 )
 
@@ -83,6 +89,13 @@ func (r *AcceleratedReceiver) SetOnFrameCommitted(onFrameCommitted func(int64)) 
 	r.onFrameCommitted = onFrameCommitted
 }
 
+// SetLaneIdleTimeout 设置 lane 连接两帧之间的空闲上限（流水模式下线回收）。
+func (r *AcceleratedReceiver) SetLaneIdleTimeout(timeout time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.laneIdleTimeout = timeout
+}
+
 func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64, error) {
 	if offset < 0 {
 		return 0, fmt.Errorf("invalid frame offset: %d", offset)
@@ -90,7 +103,42 @@ func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64,
 	if len(payload) == 0 {
 		return 0, fmt.Errorf("invalid frame payload length: %d", len(payload))
 	}
-	length := int64(len(payload))
+	return r.receiveFrame(offset, int64(len(payload)), nil, func(store *os.File) (int64, error) {
+		written, err := acceleratedReceiverWriteAt(store, payload, offset)
+		return int64(written), err
+	})
+}
+
+// ReceiveFrameStream 从 conn 流式读取恰好 length 字节写入 offset；每帧使用
+// 独占的写句柄——Linux 上 (*os.File).ReadFrom 会走 splice，且 Windows 上
+// 完成后即可关闭句柄，不阻塞 Commit 的文件改名。幂等与 inFlight 语义与
+// ReceiveFrame 一致。
+func (r *AcceleratedReceiver) ReceiveFrameStream(offset, length int64, conn io.Reader) (int64, error) {
+	if offset < 0 {
+		return 0, fmt.Errorf("invalid frame offset: %d", offset)
+	}
+	if length <= 0 {
+		return 0, fmt.Errorf("invalid frame payload length: %d", length)
+	}
+	// 幂等重发也要消费本次 payload，否则同一连接上的后续帧会失步。
+	drain := func() error {
+		_, err := io.CopyN(io.Discard, conn, length)
+		return err
+	}
+	return r.receiveFrame(offset, length, drain, func(*os.File) (int64, error) {
+		laneFile, err := r.openLaneFile()
+		if err != nil {
+			return 0, err
+		}
+		defer laneFile.Close()
+		if err := acceleratedReceiverStreamFrame(conn, laneFile, offset, length); err != nil {
+			return 0, err
+		}
+		return length, nil
+	})
+}
+
+func (r *AcceleratedReceiver) receiveFrame(offset, length int64, drain func() error, write func(store *os.File) (int64, error)) (int64, error) {
 	if offset+length > r.totalSize {
 		return 0, fmt.Errorf("frame exceeds total size: offset=%d length=%d total=%d", offset, length, r.totalSize)
 	}
@@ -102,6 +150,11 @@ func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64,
 	}
 	if completedLength, exists := r.windows[offset]; exists {
 		r.mu.Unlock()
+		if drain != nil {
+			if err := drain(); err != nil {
+				return 0, err
+			}
+		}
 		if completedLength != length {
 			return 0, fmt.Errorf("frame length mismatch for offset %d: have=%d want=%d", offset, completedLength, length)
 		}
@@ -112,10 +165,10 @@ func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64,
 		return 0, fmt.Errorf("frame already in progress at offset %d", offset)
 	}
 	r.inFlight[offset] = true
-	file := r.file
+	store := r.file
 	r.mu.Unlock()
 
-	written, err := acceleratedReceiverWriteAt(file, payload, offset)
+	written, err := write(store)
 
 	var onFrameCommitted func(int64)
 	r.mu.Lock()
@@ -124,13 +177,13 @@ func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64,
 		r.idle.Broadcast()
 	}
 	if err == nil {
-		if int64(written) != length {
+		if written != length {
 			r.mu.Unlock()
-			return int64(written), io.ErrShortWrite
+			return written, io.ErrShortWrite
 		}
 		if r.closing {
 			r.mu.Unlock()
-			return int64(written), errAcceleratedReceiverClosed
+			return written, errAcceleratedReceiverClosed
 		}
 		r.windows[offset] = length
 		r.bytesWritten += length
@@ -142,27 +195,49 @@ func (r *AcceleratedReceiver) ReceiveFrame(offset int64, payload []byte) (int64,
 		onFrameCommitted(length)
 	}
 
-	return int64(written), err
+	return written, err
+}
+
+// openLaneFile 为单条数据连接打开独占写句柄：splice 依赖文件当前位置，
+// 多连接写同一文件必须各自持句柄，否则 Seek 会互相干扰。
+func (r *AcceleratedReceiver) openLaneFile() (*os.File, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.file == nil || r.finalizing || r.closing {
+		return nil, errAcceleratedReceiverClosed
+	}
+	return os.OpenFile(r.tempPath, os.O_WRONLY, 0o600)
 }
 
 func (r *AcceleratedReceiver) ServeLane(_ context.Context, _ int, conn net.Conn) error {
 	for {
-		frame, err := ReadAcceleratedDataFrame(conn)
+		r.mu.Lock()
+		idleTimeout := r.laneIdleTimeout
+		r.mu.Unlock()
+		if idleTimeout > 0 {
+			_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
+		}
+		offset, length, err := ReadAcceleratedDataFrameHeader(conn)
 		if err != nil {
 			if err == io.EOF {
 				return nil
 			}
 			return err
 		}
-		written, err := r.ReceiveFrame(frame.Offset, frame.Payload)
+		if idleTimeout > 0 {
+			// 空闲上限只约束帧头等待；payload 传输速度由发送端 ACK 超时兜底，
+			// 慢链路整帧读取不应被空闲死线误杀。
+			_ = conn.SetReadDeadline(time.Time{})
+		}
+		written, err := r.ReceiveFrameStream(offset, length, conn)
 		if err != nil {
 			return err
 		}
-		if err := r.AcknowledgeFrame(frame.Offset, written); err != nil {
+		if err := r.AcknowledgeFrame(offset, written); err != nil {
 			return err
 		}
 		if err := WriteAcceleratedAckFrame(conn, AcceleratedAckFrame{
-			Offset: frame.Offset,
+			Offset: offset,
 			Length: written,
 		}); err != nil {
 			return err

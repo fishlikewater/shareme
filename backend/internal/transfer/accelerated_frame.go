@@ -13,7 +13,11 @@ const (
 	acceleratedFrameKindData   byte   = 2
 	acceleratedFrameKindAck    byte   = 3
 	acceleratedMaxControlBytes        = 4096
-	acceleratedMaxPayloadBytes        = 16 << 20
+
+	// AcceleratedMaxPayloadBytes 是单个数据帧 payload 的上限；发送端通过
+	// prepare 请求声明该值，接收端按双方较小值协商分片大小。
+	AcceleratedMaxPayloadBytes       = 32 << 20
+	acceleratedMaxPayloadBytes int64 = AcceleratedMaxPayloadBytes
 )
 
 var ErrAcceleratedInvalidFrame = errors.New("invalid accelerated frame")
@@ -100,21 +104,28 @@ func ReadAcceleratedHello(reader io.Reader) (AcceleratedHelloFrame, error) {
 	}, nil
 }
 
-func WriteAcceleratedDataFrame(writer io.Writer, frame AcceleratedDataFrame) error {
-	if frame.Offset < 0 {
+// WriteAcceleratedDataFrameHeader writes the 17-byte data frame header; the
+// caller streams the payload itself (see streamFileRangeToConn).
+func WriteAcceleratedDataFrameHeader(writer io.Writer, offset int64, payloadLength int64) error {
+	if offset < 0 {
 		return fmt.Errorf("%w: negative offset", ErrAcceleratedInvalidFrame)
 	}
-	if len(frame.Payload) == 0 || len(frame.Payload) > acceleratedMaxPayloadBytes {
-		return fmt.Errorf("%w: invalid payload length %d", ErrAcceleratedInvalidFrame, len(frame.Payload))
+	if payloadLength <= 0 || payloadLength > acceleratedMaxPayloadBytes {
+		return fmt.Errorf("%w: invalid payload length %d", ErrAcceleratedInvalidFrame, payloadLength)
 	}
 
 	var header [17]byte
 	binary.BigEndian.PutUint32(header[0:4], acceleratedFrameMagic)
 	header[4] = acceleratedFrameKindData
-	binary.BigEndian.PutUint64(header[5:13], uint64(frame.Offset))
-	binary.BigEndian.PutUint32(header[13:17], uint32(len(frame.Payload)))
+	binary.BigEndian.PutUint64(header[5:13], uint64(offset))
+	binary.BigEndian.PutUint32(header[13:17], uint32(payloadLength))
 
-	if _, err := writer.Write(header[:]); err != nil {
+	_, err := writer.Write(header[:])
+	return err
+}
+
+func WriteAcceleratedDataFrame(writer io.Writer, frame AcceleratedDataFrame) error {
+	if err := WriteAcceleratedDataFrameHeader(writer, frame.Offset, int64(len(frame.Payload))); err != nil {
 		return err
 	}
 	if _, err := writer.Write(frame.Payload); err != nil {
@@ -123,24 +134,34 @@ func WriteAcceleratedDataFrame(writer io.Writer, frame AcceleratedDataFrame) err
 	return nil
 }
 
-func ReadAcceleratedDataFrame(reader io.Reader) (AcceleratedDataFrame, error) {
+// ReadAcceleratedDataFrameHeader reads the 17-byte data frame header and
+// returns the payload range; the caller streams the payload itself.
+func ReadAcceleratedDataFrameHeader(reader io.Reader) (offset int64, payloadLength int64, err error) {
 	var header [17]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return AcceleratedDataFrame{}, io.EOF
+			return 0, 0, io.EOF
 		}
-		return AcceleratedDataFrame{}, err
+		return 0, 0, err
 	}
 	if binary.BigEndian.Uint32(header[0:4]) != acceleratedFrameMagic {
-		return AcceleratedDataFrame{}, fmt.Errorf("%w: unexpected data magic", ErrAcceleratedInvalidFrame)
+		return 0, 0, fmt.Errorf("%w: unexpected data magic", ErrAcceleratedInvalidFrame)
 	}
 	if header[4] != acceleratedFrameKindData {
-		return AcceleratedDataFrame{}, fmt.Errorf("%w: unexpected data frame kind %d", ErrAcceleratedInvalidFrame, header[4])
+		return 0, 0, fmt.Errorf("%w: unexpected data frame kind %d", ErrAcceleratedInvalidFrame, header[4])
 	}
 
-	payloadLength := int(binary.BigEndian.Uint32(header[13:17]))
-	if payloadLength == 0 || payloadLength > acceleratedMaxPayloadBytes {
-		return AcceleratedDataFrame{}, fmt.Errorf("%w: invalid payload length %d", ErrAcceleratedInvalidFrame, payloadLength)
+	payloadLength = int64(binary.BigEndian.Uint32(header[13:17]))
+	if payloadLength <= 0 || payloadLength > acceleratedMaxPayloadBytes {
+		return 0, 0, fmt.Errorf("%w: invalid payload length %d", ErrAcceleratedInvalidFrame, payloadLength)
+	}
+	return int64(binary.BigEndian.Uint64(header[5:13])), payloadLength, nil
+}
+
+func ReadAcceleratedDataFrame(reader io.Reader) (AcceleratedDataFrame, error) {
+	offset, payloadLength, err := ReadAcceleratedDataFrameHeader(reader)
+	if err != nil {
+		return AcceleratedDataFrame{}, err
 	}
 
 	payload := make([]byte, payloadLength)
@@ -149,7 +170,7 @@ func ReadAcceleratedDataFrame(reader io.Reader) (AcceleratedDataFrame, error) {
 	}
 
 	return AcceleratedDataFrame{
-		Offset:  int64(binary.BigEndian.Uint64(header[5:13])),
+		Offset:  offset,
 		Payload: payload,
 	}, nil
 }

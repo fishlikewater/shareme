@@ -132,8 +132,28 @@ func TestPrepareAcceleratedTransferIncludesBackpressureHints(t *testing.T) {
 	if response.MaxInFlightBytes < response.ChunkSize {
 		t.Fatalf("expected max in-flight bytes >= chunk size, got %#v", response)
 	}
+	if response.ChunkSize > 16<<20 {
+		t.Fatalf("legacy prepare request (no maxChunkBytes) must cap chunk at 16MB, got %d", response.ChunkSize)
+	}
 	if response.AckTimeoutMillis <= 0 {
 		t.Fatalf("expected positive ack timeout, got %#v", response)
+	}
+}
+
+func TestRecommendedAcceleratedProfileNegotiatesChunkCap(t *testing.T) {
+	fileSize := int64(20 << 30)
+
+	if chunkSize, _, _ := recommendedAcceleratedProfile(fileSize, 0); chunkSize != 16<<20 {
+		t.Fatalf("legacy sender (no maxChunkBytes) must cap at 16MB, got %d", chunkSize)
+	}
+	if chunkSize, _, _ := recommendedAcceleratedProfile(fileSize, transfer.AcceleratedMaxPayloadBytes); chunkSize != transfer.DefaultSessionChunkSize {
+		t.Fatalf("modern sender must reach %d for huge files, got %d", transfer.DefaultSessionChunkSize, chunkSize)
+	}
+	if chunkSize, _, _ := recommendedAcceleratedProfile(fileSize, 8<<20); chunkSize != 8<<20 {
+		t.Fatalf("expected 8MB negotiated cap, got %d", chunkSize)
+	}
+	if chunkSize, _, _ := recommendedAcceleratedProfile(fileSize, transfer.AcceleratedMaxPayloadBytes*4); chunkSize != transfer.DefaultSessionChunkSize {
+		t.Fatalf("over-cap negotiation must clamp to local max %d, got %d", transfer.DefaultSessionChunkSize, chunkSize)
 	}
 }
 

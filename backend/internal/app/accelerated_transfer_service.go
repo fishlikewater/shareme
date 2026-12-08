@@ -58,6 +58,9 @@ type incomingAcceleratedSession struct {
 // 需要容忍链路抖动，15s 在 Wi-Fi 上偏紧。
 const acceleratedPrepareAckTimeoutMillis = 30000
 
+// 旧版发送端不声明 maxChunkBytes，其帧上限为旧的 16MB。
+const legacyAcceleratedMaxChunkBytes int64 = 16 << 20
+
 func (s *RuntimeService) SendAcceleratedFile(
 	ctx context.Context,
 	conversationID string,
@@ -117,6 +120,7 @@ func (s *RuntimeService) SendAcceleratedFile(
 		FileName:       transferRecord.FileName,
 		FileSize:       transferRecord.FileSize,
 		AgentTCPPort:   s.cfg.AgentTCPPort,
+		MaxChunkBytes:  transfer.AcceleratedMaxPayloadBytes,
 	})
 	if err != nil {
 		return s.sendFileFallbackWithExistingTransfer(ctx, transport, peer, localDevice, message, transferRecord, lease)
@@ -269,12 +273,13 @@ func (s *RuntimeService) PrepareAcceleratedTransfer(
 		return protocol.AcceleratedPrepareResponse{}, fmt.Errorf("ensure conversation: %w", err)
 	}
 
-	chunkSize, initialStripes, maxStripes := recommendedAcceleratedProfile(request.FileSize)
+	chunkSize, initialStripes, maxStripes := recommendedAcceleratedProfile(request.FileSize, request.MaxChunkBytes)
 	maxInFlightBytes := recommendedAcceleratedInFlightWindow(chunkSize, maxStripes)
 	receiver, err := transfer.NewAcceleratedReceiver(s.runtimeDownloadDir(), request.FileName, request.FileSize, chunkSize)
 	if err != nil {
 		return protocol.AcceleratedPrepareResponse{}, fmt.Errorf("create accelerated receiver: %w", err)
 	}
+	receiver.SetLaneIdleTimeout(time.Duration(acceleratedPrepareAckTimeoutMillis) * time.Millisecond)
 
 	messageID := strings.TrimSpace(request.MessageID)
 	if messageID == "" {
@@ -377,7 +382,7 @@ func (s *RuntimeService) PrepareAcceleratedTransfer(
 		MaxStripes:            maxStripes,
 		MaxInFlightBytes:      maxInFlightBytes,
 		AckTimeoutMillis:      acceleratedPrepareAckTimeoutMillis,
-		AdaptivePolicyVersion: "v1-lan-accelerated",
+		AdaptivePolicyVersion: transfer.SessionStreamingPolicyVersion,
 		ExpiresAtRFC3339:      expiresAt.Format(time.RFC3339Nano),
 	}, nil
 }
@@ -687,8 +692,17 @@ func (s *RuntimeService) unregisterIncomingAcceleratedSession(sessionID string) 
 	s.acceleratedSessions.Unregister(sessionID)
 }
 
-func recommendedAcceleratedProfile(fileSize int64) (int64, int, int) {
-	chunkSize, initial, max := transfer.RecommendedSessionProfile(fileSize)
+// recommendedAcceleratedProfile 按协商上限选择分片：请求未声明（旧发送端）
+// 时按旧的 16MB 上限，本地帧上限封顶，其余保持动态公式。
+func recommendedAcceleratedProfile(fileSize int64, requestedMaxChunk int64) (int64, int, int) {
+	maxChunk := requestedMaxChunk
+	if maxChunk <= 0 {
+		maxChunk = legacyAcceleratedMaxChunkBytes
+	}
+	if maxChunk > transfer.AcceleratedMaxPayloadBytes {
+		maxChunk = transfer.AcceleratedMaxPayloadBytes
+	}
+	chunkSize, initial, max := transfer.RecommendedSessionProfileWithCap(fileSize, maxChunk)
 	initial = normalizeAcceleratedStripes(initial)
 	max = normalizeAcceleratedStripes(max)
 	if max < initial {

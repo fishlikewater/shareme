@@ -688,6 +688,83 @@ func TestAcceleratedReceiverSlowPayloadNotBoundByIdleTimeout(t *testing.T) {
 	}
 }
 
+func TestAcceleratedListenerExtendKeepsSessionAuthorized(t *testing.T) {
+	payload := []byte("hello")
+	receiver, err := NewAcceleratedReceiver(t.TempDir(), "hello.txt", int64(len(payload)), int64(len(payload)))
+	if err != nil {
+		t.Fatalf("new accelerated receiver: %v", err)
+	}
+	defer receiver.Cleanup()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen accelerated tcp: %v", err)
+	}
+	accelerated := NewAcceleratedListener(listener)
+	sessionID, token := "session-extend", "token-extend"
+	accelerated.Register(AcceleratedSessionRegistration{
+		SessionID:     sessionID,
+		TransferToken: token,
+		ExpiresAt:     time.Now().Add(50 * time.Millisecond),
+		Receiver:      receiver,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- accelerated.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = accelerated.Close()
+		select {
+		case err := <-serveErrCh:
+			if err != nil {
+				t.Errorf("accelerated listener exited with error: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Error("accelerated listener did not stop")
+		}
+	})
+
+	tryTransfer := func() error {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if err := WriteAcceleratedHello(conn, AcceleratedHelloFrame{SessionID: sessionID, TransferToken: token}); err != nil {
+			return err
+		}
+		if err := WriteAcceleratedDataFrame(conn, AcceleratedDataFrame{Offset: 0, Payload: payload}); err != nil {
+			return err
+		}
+		_, err = ReadAcceleratedAckFrame(conn)
+		return err
+	}
+
+	time.Sleep(80 * time.Millisecond)
+	if err := tryTransfer(); err == nil {
+		t.Fatal("expected expired registration to reject the transfer")
+	}
+
+	accelerated.Extend(sessionID, time.Now().Add(time.Hour))
+	if err := tryTransfer(); err != nil {
+		t.Fatalf("expected extended registration to authorize, got %v", err)
+	}
+
+	finalPath, err := receiver.Complete(acceleratedReceiverSHA256Hex(payload))
+	if err != nil {
+		t.Fatalf("complete after extended authorization: %v", err)
+	}
+	content, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read final file: %v", err)
+	}
+	if string(content) != string(payload) {
+		t.Fatalf("unexpected committed payload: %q", string(content))
+	}
+}
+
 func startAcceleratedTestListener(
 	t *testing.T,
 	receiver *AcceleratedReceiver,

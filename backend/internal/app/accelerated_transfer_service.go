@@ -38,6 +38,8 @@ type AcceleratedSenderFactory func(peer discovery.PeerRecord) AcceleratedFileSen
 type AcceleratedSessionRegistrar interface {
 	Register(registration transfer.AcceleratedSessionRegistration)
 	Unregister(sessionID string)
+	// Extend 活动续期：长传输每提交分片顺延会话授权截止时间。
+	Extend(sessionID string, expiresAt time.Time)
 }
 
 type incomingAcceleratedSession struct {
@@ -342,6 +344,12 @@ func (s *RuntimeService) PrepareAcceleratedTransfer(
 			sessionState.mu.Unlock()
 			return
 		}
+		// 活动续期：过期窗口按“最近一次提交分片”顺延，避免慢速大文件在
+		// 固定墙钟超时（默认 2 分钟）中途被杀；静默超过窗口仍会过期。
+		if sessionState.timer != nil {
+			sessionState.timer.Reset(s.incomingTransferSessionTimeout)
+		}
+		s.acceleratedSessions.Extend(sessionID, now.Add(s.incomingTransferSessionTimeout))
 		sessionState.transferRecord.BytesTransferred = sessionState.receiver.BytesReceived()
 		sessionState.telemetry.Advance(delta, now)
 		snapshot := sessionState.transferRecord

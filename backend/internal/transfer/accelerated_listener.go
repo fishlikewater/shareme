@@ -62,6 +62,19 @@ func (l *AcceleratedListener) Unregister(sessionID string) {
 	delete(l.sessions, sessionID)
 }
 
+// Extend 刷新已注册会话的截止时间；会话已注销时为空操作。用于活动续期：
+// 长传输每提交一个分片就顺延，避免被固定墙钟超时中断。
+func (l *AcceleratedListener) Extend(sessionID string, expiresAt time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	binding, ok := l.sessions[sessionID]
+	if !ok {
+		return
+	}
+	binding.expiresAt = expiresAt
+	l.sessions[sessionID] = binding
+}
+
 func (l *AcceleratedListener) Serve(ctx context.Context) error {
 	stop := make(chan struct{})
 	go func() {

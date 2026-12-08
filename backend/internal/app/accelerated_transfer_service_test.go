@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -137,6 +139,123 @@ func TestPrepareAcceleratedTransferIncludesBackpressureHints(t *testing.T) {
 	}
 	if response.AckTimeoutMillis <= 0 {
 		t.Fatalf("expected positive ack timeout, got %#v", response)
+	}
+}
+
+func acceleratedTestSHA256(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func newSessionRenewalTestService(t *testing.T, timeout time.Duration) (*RuntimeService, *capturingAcceleratedRegistrar) {
+	t.Helper()
+	db, err := openAppTestStore(t)
+	if err != nil {
+		t.Fatalf("open app test store: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	cfg := config.Default()
+	cfg.DefaultDownloadDir = t.TempDir()
+	cfg.AcceleratedEnabled = true
+	cfg.AcceleratedDataPort = 19092
+
+	if err := db.UpsertTrustedPeer(domain.Peer{
+		DeviceID:          "peer-renew",
+		DeviceName:        "peer-renew",
+		PinnedFingerprint: "fingerprint-renew",
+		Trusted:           true,
+		UpdatedAt:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("upsert trusted peer: %v", err)
+	}
+
+	registrar := &capturingAcceleratedRegistrar{}
+	svc := NewRuntimeService(RuntimeDeps{
+		Config:                         cfg,
+		Store:                          db,
+		Discovery:                      discovery.NewRegistry(),
+		Pairings:                       session.NewService(),
+		AcceleratedSessions:            registrar,
+		IncomingTransferSessionTimeout: timeout,
+	})
+	return svc, registrar
+}
+
+func prepareRenewalSession(t *testing.T, svc *RuntimeService) protocol.AcceleratedPrepareResponse {
+	t.Helper()
+	response, err := svc.PrepareAcceleratedTransfer(context.Background(), protocol.AcceleratedPrepareRequest{
+		TransferID:     "transfer-renew",
+		MessageID:      "msg-renew",
+		SenderDeviceID: "peer-renew",
+		FileName:       "renew.bin",
+		FileSize:       64,
+	})
+	if err != nil {
+		t.Fatalf("PrepareAcceleratedTransfer() error = %v", err)
+	}
+	return response
+}
+
+func TestAcceleratedSessionRenewsOnFrameCommits(t *testing.T) {
+	svc, registrar := newSessionRenewalTestService(t, 150*time.Millisecond)
+	response := prepareRenewalSession(t, svc)
+
+	receiver := registrar.registration.Receiver
+	t.Cleanup(func() {
+		_ = receiver.Cleanup()
+		svc.deleteIncomingAcceleratedSession(response.SessionID)
+		svc.transfers.Finish("transfer-renew")
+	})
+
+	// 每 ~60ms 提交并确认一帧，总时长约为超时窗口的 2.5 倍：未续期会在 150ms 过期。
+	payload := make([]byte, 64)
+	for index := 0; index < 4; index++ {
+		offset := int64(index * 16)
+		if _, err := receiver.ReceiveFrame(offset, payload[offset:offset+16]); err != nil {
+			t.Fatalf("ReceiveFrame(offset=%d) error = %v", offset, err)
+		}
+		if err := receiver.AcknowledgeFrame(offset, 16); err != nil {
+			t.Fatalf("AcknowledgeFrame(offset=%d) error = %v", offset, err)
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+
+	if _, ok := svc.getIncomingAcceleratedSession(response.SessionID); !ok {
+		t.Fatal("expected active session to survive past the original timeout window")
+	}
+	if got := len(registrar.extendedSessionIDs); got == 0 {
+		t.Fatal("expected listener registration to be extended on frame commits")
+	}
+
+	complete, err := svc.CompleteAcceleratedTransfer(context.Background(), protocol.AcceleratedCompleteRequest{
+		SessionID:  response.SessionID,
+		TransferID: "transfer-renew",
+		FileSHA256: acceleratedTestSHA256(payload),
+	})
+	if err != nil {
+		t.Fatalf("CompleteAcceleratedTransfer() error = %v", err)
+	}
+	if complete.State != transfer.StateDone {
+		t.Fatalf("unexpected complete state: %#v", complete)
+	}
+}
+
+func TestAcceleratedSessionExpiresWhenIdle(t *testing.T) {
+	svc, registrar := newSessionRenewalTestService(t, 150*time.Millisecond)
+	response := prepareRenewalSession(t, svc)
+	receiver := registrar.registration.Receiver
+
+	if _, err := receiver.ReceiveFrame(0, make([]byte, 16)); err != nil {
+		t.Fatalf("ReceiveFrame() error = %v", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+
+	if _, ok := svc.getIncomingAcceleratedSession(response.SessionID); ok {
+		t.Fatal("expected idle session to expire after the timeout window")
+	}
+	if _, err := receiver.ReceiveFrame(16, make([]byte, 16)); err == nil {
+		t.Fatal("expected receiver to be closed after session expiry")
 	}
 }
 
@@ -1033,6 +1152,7 @@ func TestSendAcceleratedFileLoopbackIntegrationCompletesWithoutFallback(t *testi
 type capturingAcceleratedRegistrar struct {
 	registration           transfer.AcceleratedSessionRegistration
 	unregisteredSessionIDs []string
+	extendedSessionIDs     []string
 }
 
 func (c *capturingAcceleratedRegistrar) Register(registration transfer.AcceleratedSessionRegistration) {
@@ -1041,6 +1161,10 @@ func (c *capturingAcceleratedRegistrar) Register(registration transfer.Accelerat
 
 func (c *capturingAcceleratedRegistrar) Unregister(sessionID string) {
 	c.unregisteredSessionIDs = append(c.unregisteredSessionIDs, sessionID)
+}
+
+func (c *capturingAcceleratedRegistrar) Extend(sessionID string, _ time.Time) {
+	c.extendedSessionIDs = append(c.extendedSessionIDs, sessionID)
 }
 
 type fakeAcceleratedPeerTransport struct {

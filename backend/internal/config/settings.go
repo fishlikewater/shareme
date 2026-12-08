@@ -2,10 +2,14 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
+	"strings"
 )
 
 type Settings struct {
@@ -24,10 +28,11 @@ func LoadSettings(rootDir string) (Settings, error) {
 
 	content, err := os.ReadFile(layout.ConfigFilePath)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := writeSettings(layout.ConfigFilePath, defaults); err != nil {
+		firstBoot := firstBootSettings()
+		if err := writeSettings(layout.ConfigFilePath, firstBoot); err != nil {
 			return Settings{}, err
 		}
-		return defaults, nil
+		return firstBoot, nil
 	}
 	if err != nil {
 		return Settings{}, fmt.Errorf("read settings file: %w", err)
@@ -76,6 +81,69 @@ func defaultSettings() Settings {
 		DeviceName:          "本机设备",
 		MaxAutoAcceptFileMB: 512,
 	}
+}
+
+// firstBootSettings 为新安装生成默认配置：设备名采用「账户名-短码」，
+// 避免所有设备同名；存量配置不经过此路径，保持原名（含旧默认名）。
+func firstBootSettings() Settings {
+	settings := defaultSettings()
+	settings.DeviceName = generateDefaultDeviceName()
+	return settings
+}
+
+func generateDefaultDeviceName() string {
+	account := deviceAccountName()
+	suffix := make([]byte, 2)
+	if _, err := rand.Read(suffix); err != nil {
+		return account
+	}
+	return account + "-" + hex.EncodeToString(suffix)
+}
+
+// deviceAccountName 依次尝试系统账户名与主机名短名，最终回退 shareme。
+var (
+	currentUsername = func() (string, error) {
+		current, err := user.Current()
+		if err != nil {
+			return "", err
+		}
+		return current.Username, nil
+	}
+	hostnameLookup = os.Hostname
+)
+
+func deviceAccountName() string {
+	if username, err := currentUsername(); err == nil {
+		if name := sanitizeAccountName(username); name != "" {
+			return name
+		}
+	}
+	if hostname, err := hostnameLookup(); err == nil {
+		if name := sanitizeAccountName(strings.SplitN(hostname, ".", 2)[0]); name != "" {
+			return name
+		}
+	}
+	return "shareme"
+}
+
+// sanitizeAccountName 去掉域前缀与非 [A-Za-z0-9._@] 字符；账户名内的连字符
+// 统一映射为下划线，保证最终名「前缀-短码」里的分隔连字符唯一。
+func sanitizeAccountName(name string) string {
+	name = strings.TrimSpace(name)
+	if index := strings.LastIndexAny(name, `\/`); index >= 0 {
+		name = name[index+1:]
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '_', r == '.', r == '@':
+			return r
+		case r == '-':
+			return '_'
+		}
+		return -1
+	}, name)
+	return strings.Trim(cleaned, "-._@")
 }
 
 func writeSettings(configPath string, settings Settings) error {

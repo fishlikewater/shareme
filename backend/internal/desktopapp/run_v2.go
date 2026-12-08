@@ -1,4 +1,4 @@
-//go:build !wails3
+//go:build !wails3 && !mygo
 
 package desktopapp
 

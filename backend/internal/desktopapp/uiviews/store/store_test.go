@@ -1,0 +1,211 @@
+package store
+
+import (
+	"sync"
+	"testing"
+
+	"shareme/backend/internal/api"
+	appruntime "shareme/backend/internal/app"
+)
+
+func newTestStore(seq int64) *Store {
+	s := &Store{}
+	s.Init(appruntime.BootstrapSnapshot{}, seq)
+	return s
+}
+
+func ev(seq int64, kind string, payload any) api.Event {
+	return api.Event{EventSeq: seq, Kind: kind, Payload: payload}
+}
+
+func TestMessageUpsertUnreadAndEnsureConversation(t *testing.T) {
+	s := newTestStore(0)
+	msg := appruntime.MessageSnapshot{MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1", Direction: "incoming"}
+
+	s.Apply(ev(1, "message.upserted", msg))
+	sn := s.Snapshot()
+	if len(sn.Conversations) != 1 || sn.Conversations[0].UnreadCount != 1 {
+		t.Fatalf("conversations=%+v, want one with unread 1", sn.Conversations)
+	}
+	if sn.Conversations[0].PeerDeviceName != "d1" {
+		t.Fatalf("unknown peer must fall back to device id: %+v", sn.Conversations[0])
+	}
+	if len(sn.Messages) != 1 {
+		t.Fatalf("messages=%d, want 1", len(sn.Messages))
+	}
+
+	s.Apply(ev(2, "message.upserted", msg))
+	sn = s.Snapshot()
+	if sn.Conversations[0].UnreadCount != 1 || len(sn.Messages) != 1 {
+		t.Fatalf("duplicate upsert must not double count: unread=%d messages=%d",
+			sn.Conversations[0].UnreadCount, len(sn.Messages))
+	}
+
+	s.Apply(ev(3, "message.upserted", appruntime.MessageSnapshot{
+		MessageID: "m2", ConversationID: "c1", PeerDeviceID: "d1", Direction: "outgoing",
+	}))
+	if sn = s.Snapshot(); sn.Conversations[0].UnreadCount != 1 || len(sn.Messages) != 2 {
+		t.Fatalf("outgoing message must not change unread: %+v", sn.Conversations[0])
+	}
+
+	withPeer := newTestStore(0)
+	withPeer.Apply(ev(1, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "Peer A"}))
+	withPeer.Apply(ev(2, "message.upserted", msg))
+	if got := withPeer.Snapshot().Conversations[0].PeerDeviceName; got != "Peer A" {
+		t.Fatalf("ensureConversation must copy peer name: got %q", got)
+	}
+}
+
+func TestPairingUpsert(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "pairing.updated", appruntime.PairingSnapshot{
+		PairingID: "p1", PeerDeviceID: "d1", ShortCode: "123456", Status: "waiting",
+	}))
+	s.Apply(ev(2, "pairing.updated", appruntime.PairingSnapshot{
+		PairingID: "p1", PeerDeviceID: "d1", ShortCode: "123456", Status: "confirmed",
+	}))
+
+	sn := s.Snapshot()
+	if len(sn.Pairings) != 1 {
+		t.Fatalf("pairings=%d, want 1", len(sn.Pairings))
+	}
+	if p := sn.Pairings[0]; p.PairingID != "p1" || p.Status != "confirmed" {
+		t.Fatalf("pairing upsert failed: %+v", p)
+	}
+}
+
+func TestTransferUpsert(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "transfer.updated", appruntime.TransferSnapshot{
+		TransferID: "t1", MessageID: "m1", State: "transferring", ProgressPercent: 10,
+	}))
+	s.Apply(ev(2, "transfer.updated", appruntime.TransferSnapshot{
+		TransferID: "t1", MessageID: "m1", State: "completed", ProgressPercent: 100,
+	}))
+
+	sn := s.Snapshot()
+	if len(sn.Transfers) != 1 {
+		t.Fatalf("transfers=%d, want 1", len(sn.Transfers))
+	}
+	if tr := sn.Transfers[0]; tr.State != "completed" || tr.ProgressPercent != 100 {
+		t.Fatalf("transfer upsert failed: %+v", tr)
+	}
+}
+
+func TestConversationUpdatedUpsert(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "conversation.updated", appruntime.ConversationSnapshot{ConversationID: "c1", Name: "n1"}))
+	s.Apply(ev(2, "conversation.updated", appruntime.ConversationSnapshot{ConversationID: "c1", Name: "n2"}))
+
+	sn := s.Snapshot()
+	if len(sn.Conversations) != 1 || sn.Conversations[0].Name != "n2" {
+		t.Fatalf("conversation update-by-id failed: %+v", sn.Conversations)
+	}
+}
+
+func TestConversationRemovedCascade(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "message.upserted", appruntime.MessageSnapshot{
+		MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1", Direction: "incoming",
+	}))
+	s.Apply(ev(2, "transfer.updated", appruntime.TransferSnapshot{TransferID: "t1", MessageID: "m1"}))
+	s.Apply(ev(3, "conversation.removed", appruntime.ConversationRemovedSnapshot{ConversationID: "c1"}))
+
+	sn := s.Snapshot()
+	if len(sn.Conversations) != 0 || len(sn.Messages) != 0 || len(sn.Transfers) != 0 {
+		t.Fatalf("cascade remove failed: %d conversations, %d messages, %d transfers",
+			len(sn.Conversations), len(sn.Messages), len(sn.Transfers))
+	}
+}
+
+func TestPeerRemovedCascade(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A"}))
+	s.Apply(ev(2, "message.upserted", appruntime.MessageSnapshot{
+		MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1", Direction: "incoming",
+	}))
+	s.Apply(ev(3, "peer.removed", appruntime.PeerRemovedSnapshot{DeviceID: "d1"}))
+
+	sn := s.Snapshot()
+	if len(sn.Peers) != 0 || len(sn.Conversations) != 0 || len(sn.Messages) != 0 {
+		t.Fatalf("peer removal cascade failed: %+v", sn)
+	}
+}
+
+func TestPeerAndConversationAndHealthUpsert(t *testing.T) {
+	s := newTestStore(0)
+	s.Apply(ev(1, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A"}))
+	s.Apply(ev(2, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A2"}))
+	s.Apply(ev(3, "conversation.updated", appruntime.ConversationSnapshot{ConversationID: "c1", Name: "n1"}))
+	s.Apply(ev(4, "health.updated", map[string]any{"status": "ok"}))
+
+	sn := s.Snapshot()
+	if len(sn.Peers) != 1 || sn.Peers[0].DeviceName != "A2" {
+		t.Fatalf("peer upsert failed: %+v", sn.Peers)
+	}
+	if len(sn.Conversations) != 1 || sn.Conversations[0].Name != "n1" {
+		t.Fatalf("conversation upsert failed: %+v", sn.Conversations)
+	}
+	if sn.Health["status"] != "ok" {
+		t.Fatalf("health merge failed: %+v", sn.Health)
+	}
+}
+
+func TestSinceCatchesUpInOrderAndDedupes(t *testing.T) {
+	s := newTestStore(1)
+	s.Since([]api.Event{
+		ev(2, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1"}),
+		ev(2, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1"}),
+		ev(3, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d2"}),
+	})
+	sn := s.Snapshot()
+	if len(sn.Peers) != 2 {
+		t.Fatalf("peers=%d, want 2", len(sn.Peers))
+	}
+	if s.CurrentSeq() != 3 {
+		t.Fatalf("seq=%d, want 3", s.CurrentSeq())
+	}
+	if len(s.RecentEvents()) != 2 {
+		t.Fatalf("recent=%d, want 2", len(s.RecentEvents()))
+	}
+}
+
+func TestChainDropsStaleResults(t *testing.T) {
+	chain := NewChain()
+	var mu sync.Mutex
+	var applied []string
+
+	releaseFirst := make(chan struct{})
+	firstStarted := make(chan struct{})
+	firstPosted := make(chan struct{})
+	secondApplied := make(chan struct{})
+
+	post := func(fn func()) { fn() }
+
+	go Run(chain, func(fn func()) { defer close(firstPosted); fn() }, func() (string, error) {
+		close(firstStarted)
+		<-releaseFirst
+		return "first", nil
+	}, func(v string, _ error) {
+		mu.Lock()
+		applied = append(applied, v)
+		mu.Unlock()
+	})
+
+	<-firstStarted
+	go Run(chain, post, func() (string, error) { return "second", nil }, func(v string, _ error) {
+		mu.Lock()
+		applied = append(applied, v)
+		mu.Unlock()
+		close(secondApplied)
+	})
+	<-secondApplied
+	close(releaseFirst)
+	<-firstPosted
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(applied) != 1 || applied[0] != "second" {
+		t.Fatalf("applied=%v, want only [second]", applied)
+	}
+}

@@ -1,0 +1,354 @@
+package store
+
+import (
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+
+	"shareme/backend/internal/api"
+	appruntime "shareme/backend/internal/app"
+)
+
+const recentLimit = 50
+
+// Store 持有 bootstrap 快照与事件序号，语义对齐前端 snapshot-store 的
+// applyAgentEvent：事件归约在锁内完成，视图只读快照并依赖 Version signal。
+type Store struct {
+	mu         sync.Mutex
+	snapshot   appruntime.BootstrapSnapshot
+	seq        int64
+	ready      bool
+	pending    []api.Event
+	recent     []api.Event
+	updateNote string
+	version    *ui.Signal[int]
+	invalidate func()
+}
+
+const pendingLimit = 256
+
+var defaultStore = &Store{version: ui.NewSignal(0)}
+
+func Default() *Store { return defaultStore }
+
+// Dispatch 由桌面壳的 emitter 调用，可能来自任意 goroutine。
+func Dispatch(ev api.Event) { defaultStore.Apply(ev) }
+
+// SetInvalidate 注入主线程刷新回调（shell 用 Window.Update 包住 signal 更新）。
+func (s *Store) SetInvalidate(fn func()) {
+	s.mu.Lock()
+	s.invalidate = fn
+	s.mu.Unlock()
+}
+
+// Init 用 Bootstrap 快照初始化，并回放初始化期间缓冲的事件
+// （seq 不大于快照序号的丢弃，与实时通道去重）。
+func (s *Store) Init(snapshot appruntime.BootstrapSnapshot, seq int64) {
+	s.mu.Lock()
+	s.snapshot = snapshot
+	s.seq = seq
+	s.ready = true
+	pending := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	for _, ev := range pending {
+		s.Apply(ev)
+	}
+	s.bump()
+}
+
+func (s *Store) Apply(ev api.Event) {
+	s.mu.Lock()
+	if !s.ready {
+		s.pending = append(s.pending, ev)
+		if len(s.pending) > pendingLimit {
+			s.pending = s.pending[len(s.pending)-pendingLimit:]
+		}
+		s.mu.Unlock()
+		return
+	}
+	if ev.EventSeq <= s.seq {
+		s.mu.Unlock()
+		return
+	}
+	s.snapshot = reduce(s.snapshot, ev)
+	s.seq = ev.EventSeq
+	s.recent = append(s.recent, ev)
+	if len(s.recent) > recentLimit {
+		s.recent = s.recent[len(s.recent)-recentLimit:]
+	}
+	s.mu.Unlock()
+	s.bump()
+}
+
+func reduce(sn appruntime.BootstrapSnapshot, ev api.Event) appruntime.BootstrapSnapshot {
+	switch p := ev.Payload.(type) {
+	case appruntime.PeerSnapshot:
+		return upsertPeer(sn, p)
+	case appruntime.PairingSnapshot:
+		return upsertPairing(sn, p)
+	case appruntime.MessageSnapshot:
+		return applyMessage(sn, p)
+	case appruntime.ConversationSnapshot:
+		if p.ConversationID == "" {
+			return sn
+		}
+		return upsertConversation(sn, p)
+	case appruntime.TransferSnapshot:
+		return upsertTransfer(sn, p)
+	case appruntime.PeerRemovedSnapshot:
+		if p.DeviceID == "" {
+			return sn
+		}
+		return removePeer(sn, p.DeviceID)
+	case appruntime.ConversationRemovedSnapshot:
+		if p.ConversationID == "" {
+			return sn
+		}
+		return removeConversation(sn, p.ConversationID)
+	case map[string]any:
+		health := make(map[string]any, len(sn.Health)+len(p))
+		for k, v := range sn.Health {
+			health[k] = v
+		}
+		for k, v := range p {
+			health[k] = v
+		}
+		sn.Health = health
+		return sn
+	default:
+		return sn
+	}
+}
+
+func applyMessage(sn appruntime.BootstrapSnapshot, m appruntime.MessageSnapshot) appruntime.BootstrapSnapshot {
+	knownConversation := false
+	for _, c := range sn.Conversations {
+		if c.ConversationID == m.ConversationID {
+			knownConversation = true
+			break
+		}
+	}
+	if !knownConversation && m.PeerDeviceID != "" {
+		sn = upsertConversation(sn, appruntime.ConversationSnapshot{
+			ConversationID: m.ConversationID,
+			PeerDeviceID:   m.PeerDeviceID,
+			PeerDeviceName: peerDeviceName(sn.Peers, m.PeerDeviceID),
+		})
+	}
+
+	newMessage := true
+	for _, existing := range sn.Messages {
+		if existing.MessageID == m.MessageID {
+			newMessage = false
+			break
+		}
+	}
+	if newMessage && m.Direction == "incoming" {
+		sn = incrementUnread(sn, m.ConversationID)
+	}
+
+	messages := make([]appruntime.MessageSnapshot, len(sn.Messages), len(sn.Messages)+1)
+	copy(messages, sn.Messages)
+	for i := range messages {
+		if messages[i].MessageID == m.MessageID {
+			messages[i] = m
+			sn.Messages = messages
+			return sn
+		}
+	}
+	sn.Messages = append(messages, m)
+	return sn
+}
+
+// peerDeviceName 对齐前端 ensureConversation 的 deviceName ?? deviceId 语义。
+func peerDeviceName(peers []appruntime.PeerSnapshot, deviceID string) string {
+	for _, p := range peers {
+		if p.DeviceID == deviceID {
+			return p.DeviceName
+		}
+	}
+	return deviceID
+}
+
+func upsertPeer(sn appruntime.BootstrapSnapshot, p appruntime.PeerSnapshot) appruntime.BootstrapSnapshot {
+	peers := make([]appruntime.PeerSnapshot, len(sn.Peers), len(sn.Peers)+1)
+	copy(peers, sn.Peers)
+	for i := range peers {
+		if peers[i].DeviceID == p.DeviceID {
+			peers[i] = p
+			sn.Peers = peers
+			return sn
+		}
+	}
+	sn.Peers = append(peers, p)
+	return sn
+}
+
+func upsertPairing(sn appruntime.BootstrapSnapshot, p appruntime.PairingSnapshot) appruntime.BootstrapSnapshot {
+	pairings := make([]appruntime.PairingSnapshot, len(sn.Pairings), len(sn.Pairings)+1)
+	copy(pairings, sn.Pairings)
+	for i := range pairings {
+		if pairings[i].PairingID == p.PairingID {
+			pairings[i] = p
+			sn.Pairings = pairings
+			return sn
+		}
+	}
+	sn.Pairings = append(pairings, p)
+	return sn
+}
+
+func upsertConversation(sn appruntime.BootstrapSnapshot, c appruntime.ConversationSnapshot) appruntime.BootstrapSnapshot {
+	conversations := make([]appruntime.ConversationSnapshot, len(sn.Conversations), len(sn.Conversations)+1)
+	copy(conversations, sn.Conversations)
+	for i := range conversations {
+		if conversations[i].ConversationID == c.ConversationID {
+			conversations[i] = c
+			sn.Conversations = conversations
+			return sn
+		}
+	}
+	sn.Conversations = append(conversations, c)
+	return sn
+}
+
+func upsertTransfer(sn appruntime.BootstrapSnapshot, t appruntime.TransferSnapshot) appruntime.BootstrapSnapshot {
+	transfers := make([]appruntime.TransferSnapshot, len(sn.Transfers), len(sn.Transfers)+1)
+	copy(transfers, sn.Transfers)
+	for i := range transfers {
+		if transfers[i].TransferID == t.TransferID {
+			transfers[i] = t
+			sn.Transfers = transfers
+			return sn
+		}
+	}
+	sn.Transfers = append(transfers, t)
+	return sn
+}
+
+func incrementUnread(sn appruntime.BootstrapSnapshot, conversationID string) appruntime.BootstrapSnapshot {
+	conversations := make([]appruntime.ConversationSnapshot, len(sn.Conversations))
+	copy(conversations, sn.Conversations)
+	for i := range conversations {
+		if conversations[i].ConversationID == conversationID {
+			conversations[i].UnreadCount++
+			sn.Conversations = conversations
+			return sn
+		}
+	}
+	return sn
+}
+
+func removePeer(sn appruntime.BootstrapSnapshot, deviceID string) appruntime.BootstrapSnapshot {
+	peers := make([]appruntime.PeerSnapshot, 0, len(sn.Peers))
+	for _, p := range sn.Peers {
+		if p.DeviceID != deviceID {
+			peers = append(peers, p)
+		}
+	}
+	if len(peers) == len(sn.Peers) {
+		return sn
+	}
+	sn.Peers = peers
+
+	var removed []string
+	for _, c := range sn.Conversations {
+		if c.PeerDeviceID == deviceID {
+			removed = append(removed, c.ConversationID)
+		}
+	}
+	for _, conversationID := range removed {
+		sn = removeConversation(sn, conversationID)
+	}
+	return sn
+}
+
+func removeConversation(sn appruntime.BootstrapSnapshot, conversationID string) appruntime.BootstrapSnapshot {
+	conversationExists := false
+	conversations := make([]appruntime.ConversationSnapshot, 0, len(sn.Conversations))
+	for _, c := range sn.Conversations {
+		if c.ConversationID == conversationID {
+			conversationExists = true
+			continue
+		}
+		conversations = append(conversations, c)
+	}
+
+	removedMessageIDs := make(map[string]struct{})
+	messages := make([]appruntime.MessageSnapshot, 0, len(sn.Messages))
+	for _, m := range sn.Messages {
+		if m.ConversationID == conversationID {
+			removedMessageIDs[m.MessageID] = struct{}{}
+			continue
+		}
+		messages = append(messages, m)
+	}
+	transfers := make([]appruntime.TransferSnapshot, 0, len(sn.Transfers))
+	for _, t := range sn.Transfers {
+		if _, drop := removedMessageIDs[t.MessageID]; drop {
+			continue
+		}
+		transfers = append(transfers, t)
+	}
+
+	if !conversationExists && len(messages) == len(sn.Messages) && len(transfers) == len(sn.Transfers) {
+		return sn
+	}
+	sn.Conversations = conversations
+	sn.Messages = messages
+	sn.Transfers = transfers
+	return sn
+}
+
+// Since 用事件总线补齐断档：按序应用 seq 晚于当前的事件。
+func (s *Store) Since(events []api.Event) {
+	for _, ev := range events {
+		s.Apply(ev)
+	}
+}
+
+func (s *Store) Snapshot() appruntime.BootstrapSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshot
+}
+
+func (s *Store) CurrentSeq() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seq
+}
+
+func (s *Store) RecentEvents() []api.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events := make([]api.Event, len(s.recent))
+	copy(events, s.recent)
+	return events
+}
+
+func (s *Store) Version() *ui.Signal[int] { return s.version }
+
+func (s *Store) SetUpdateStatus(note string) {
+	s.mu.Lock()
+	s.updateNote = note
+	s.mu.Unlock()
+	s.bump()
+}
+
+func (s *Store) UpdateStatus() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateNote
+}
+
+// bump 把刷新转交给主线程回调；窗口尚未创建时事件仅入快照，首帧自行读取。
+func (s *Store) bump() {
+	s.mu.Lock()
+	fn := s.invalidate
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}

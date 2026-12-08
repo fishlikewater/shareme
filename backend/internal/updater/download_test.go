@@ -113,6 +113,7 @@ func newTestServiceAt(t *testing.T, fake *fakeReleaseServer, dir string) *Servic
 		GOOS:           "windows",
 		GOARCH:         "amd64",
 		BaseURL:        fake.server.URL,
+		WebBaseURL:     fake.server.URL,
 		HTTPClient:     fake.server.Client(),
 	})
 }

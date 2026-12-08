@@ -46,6 +46,7 @@ type Options struct {
 	GOOS           string
 	GOARCH         string
 	BaseURL        string
+	WebBaseURL     string
 	HTTPClient     *http.Client
 	Now            func() time.Time
 }
@@ -84,7 +85,7 @@ func NewService(opts Options) *Service {
 	}
 	service := &Service{
 		opts:   opts,
-		client: NewClient(ClientOptions{BaseURL: opts.BaseURL, HTTPClient: opts.HTTPClient}),
+		client: NewClient(ClientOptions{BaseURL: opts.BaseURL, WebBaseURL: opts.WebBaseURL, HTTPClient: opts.HTTPClient}),
 		status: Status{Phase: PhaseIdle, CurrentVersion: opts.CurrentVersion},
 	}
 	if dataDir := strings.TrimSpace(opts.DataDir); dataDir != "" {
@@ -131,11 +132,7 @@ func (s *Service) Check(ctx context.Context, manual bool) (Status, error) {
 	s.status.Error = ""
 	s.mu.Unlock()
 
-	release, newETag, err := s.client.Latest(ctx, etag)
-	if errors.Is(err, ErrNotModified) && !hasRelease {
-		// 304 不携带下载地址；进程重启后只缓存了 etag，需要补取一次完整 release。
-		release, newETag, err = s.client.Latest(ctx, "")
-	}
+	release, newETag, err := s.fetchLatestRelease(ctx, etag, hasRelease)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -161,6 +158,8 @@ func (s *Service) Check(ctx context.Context, manual bool) (Status, error) {
 	}
 
 	s.release = &release
+	// 降级路径返回空 ETag，这里会清掉旧值：配额恢复后的下一次检查因此全量
+	// 拉取并恢复发布说明；若保留旧 ETag，304 会让降级数据（无说明）一直沿用。
 	s.state.ETag = newETag
 	s.state.LatestVersion = release.TagName
 	s.state.LastCheckAt = s.opts.Now()
@@ -176,6 +175,24 @@ func (s *Service) Check(ctx context.Context, manual bool) (Status, error) {
 	}
 	_ = s.saveStateLocked()
 	return s.status, nil
+}
+
+// fetchLatestRelease loads the latest release. Rate-limited API responses fall
+// back to the releases/latest web redirect, which does not consume the REST
+// quota; the fallback carries no release notes and no asset sizes.
+func (s *Service) fetchLatestRelease(ctx context.Context, etag string, hasRelease bool) (Release, string, error) {
+	release, newETag, err := s.client.Latest(ctx, etag)
+	if errors.Is(err, ErrNotModified) && !hasRelease {
+		// 304 不携带下载地址；进程重启后只缓存了 etag，需要补取一次完整 release。
+		release, newETag, err = s.client.Latest(ctx, "")
+	}
+	if errors.Is(err, ErrRateLimited) {
+		if fallback, fallbackErr := s.client.LatestViaRedirect(ctx, s.opts.GOOS, s.opts.GOARCH); fallbackErr == nil {
+			return fallback, "", nil
+		}
+		return Release{}, "", err
+	}
+	return release, newETag, err
 }
 
 // ConsumeNotification reports whether the pending version still needs a one-time

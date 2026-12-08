@@ -49,6 +49,7 @@ The download directory can be overridden with `SHAREME_DOWNLOAD_DIR` or `config.
 | `SHAREME_API_LISTEN_ADDR` | `:52400` | REST listen address; invalid values fall back to the default |
 | `SHAREME_API_TOKEN` | Empty | Bearer token override; when unset, `<data dir>/api-token` is read or generated |
 | `SHAREME_UPDATE_API_BASE` | `https://api.github.com` | Override the update check API base (for integration testing/troubleshooting; the path is `/repos/fishlikewater/shareme/releases/latest`) |
+| `SHAREME_UPDATE_WEB_BASE` | `https://github.com` | Override the github.com web base used when the update check API is rate limited (the updater then resolves the latest tag through the `releases/latest` redirect instead of the REST API) |
 
 ## Startup failure troubleshooting
 

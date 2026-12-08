@@ -49,6 +49,7 @@
 | `SHAREME_API_LISTEN_ADDR` | `:52400` | REST 监听地址，非法值回退默认 |
 | `SHAREME_API_TOKEN` | 空 | Bearer token 覆盖值；未设置时读取/生成 `<数据目录>/api-token` |
 | `SHAREME_UPDATE_API_BASE` | `https://api.github.com` | 覆盖更新检查 API 基址（联调/排障用，路径为 `/repos/fishlikewater/shareme/releases/latest`） |
+| `SHAREME_UPDATE_WEB_BASE` | `https://github.com` | 覆盖更新检查 API 限流时使用的 github.com 网页基址（此时更新器通过 `releases/latest` 重定向解析最新 tag，不消耗 API 额度） |
 
 ## 启动失败排查
 

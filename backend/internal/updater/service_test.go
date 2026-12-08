@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,7 @@ func TestCheckUpToDateAndOlder(t *testing.T) {
 func TestCheckRateLimited(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10))
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer server.Close()
@@ -84,6 +86,7 @@ func TestCheckRateLimited(t *testing.T) {
 		GOOS:           "windows",
 		GOARCH:         "amd64",
 		BaseURL:        server.URL,
+		WebBaseURL:     server.URL,
 		HTTPClient:     server.Client(),
 	})
 	status, err := svc.Check(context.Background(), true)
@@ -92,6 +95,67 @@ func TestCheckRateLimited(t *testing.T) {
 	}
 	if status.Phase != PhaseError || !strings.Contains(status.Error, "受限") {
 		t.Fatalf("unexpected status: %#v", status)
+	}
+	if !strings.Contains(status.Error, "自动恢复") {
+		t.Fatalf("expected reset hint in error, got %q", status.Error)
+	}
+}
+
+func TestCheckFallsBackOnRateLimitToRedirect(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer api.Close()
+
+	var web *httptest.Server
+	web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != releaseWebLatestPath {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, web.URL+"/fishlikewater/shareme/releases/tag/v0.0.4", http.StatusFound)
+	}))
+	defer web.Close()
+
+	svc := NewService(Options{
+		DataDir:        t.TempDir(),
+		TempDir:        t.TempDir(),
+		CurrentVersion: "0.0.3",
+		GOOS:           "windows",
+		GOARCH:         "amd64",
+		BaseURL:        api.URL,
+		WebBaseURL:     web.URL,
+		HTTPClient:     api.Client(),
+	})
+	status, err := svc.Check(context.Background(), true)
+	if err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	if status.Phase != PhaseAvailable || status.LatestVersion != "v0.0.4" {
+		t.Fatalf("unexpected status: %#v", status)
+	}
+	if status.ReleaseNotes != "" {
+		t.Fatalf("fallback status must not carry release notes, got %q", status.ReleaseNotes)
+	}
+	wantURL := web.URL + "/fishlikewater/shareme/releases/tag/v0.0.4"
+	if status.ReleaseURL != wantURL {
+		t.Fatalf("ReleaseURL = %q, want %q", status.ReleaseURL, wantURL)
+	}
+
+	svc.mu.Lock()
+	release := svc.release
+	svc.mu.Unlock()
+	if release == nil {
+		t.Fatal("expected fallback release to be stored")
+	}
+	artifact, err := SelectAsset(*release, "windows", "amd64")
+	if err != nil {
+		t.Fatalf("SelectAsset() error = %v", err)
+	}
+	wantAsset := web.URL + "/fishlikewater/shareme/releases/download/v0.0.4/shareme-setup-0.0.4.exe"
+	if artifact.BrowserDownloadURL != wantAsset {
+		t.Fatalf("artifact URL = %q, want %q", artifact.BrowserDownloadURL, wantAsset)
 	}
 }
 

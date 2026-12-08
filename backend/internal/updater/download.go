@@ -76,6 +76,7 @@ func (s *Service) Download(ctx context.Context) (Status, error) {
 
 // ensureRelease returns the current release, fetching it when the process has
 // no in-memory copy yet (for example after a throttled check on restart).
+// It shares the rate-limit fallback used by Check.
 func (s *Service) ensureRelease(ctx context.Context) (Release, error) {
 	s.mu.Lock()
 	if s.release != nil {
@@ -85,7 +86,7 @@ func (s *Service) ensureRelease(ctx context.Context) (Release, error) {
 	}
 	s.mu.Unlock()
 
-	release, etag, err := s.client.Latest(ctx, "")
+	release, etag, err := s.fetchLatestRelease(ctx, "", false)
 	if err != nil {
 		return Release{}, fmt.Errorf("获取发布信息失败: %w", err)
 	}

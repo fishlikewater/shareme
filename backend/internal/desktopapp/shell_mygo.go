@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -34,6 +35,11 @@ func newMygoShell(desktopApp *DesktopApp) *mygoShell {
 }
 
 func (s *mygoShell) setup() {
+	dataDir := s.desktopApp.Config().DataDir
+	workbench.SetSidebarCollapsed(initialWorkbenchCollapsed(dataDir))
+	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile))
+	workbench.SetHooks(workbench.Hooks{OnSidebarToggled: saver.Save})
+
 	s.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "shareme",
 		Width:     1360,

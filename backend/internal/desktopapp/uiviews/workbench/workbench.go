@@ -1,46 +1,83 @@
 package workbench
 
 import (
-	"fmt"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"shareme/backend/internal/api"
-	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
-// View 是 mygo 壳的调试工作台：只读 store，展示事件序号、快照计数与最近事件。
+var mainLabels = map[WorkbenchView]string{
+	ViewSessions: "会话工作区",
+	ViewDevices:  "设备工作区",
+	ViewAdd:      "添加设备工作区",
+	ViewSettings: "设置工作区",
+}
+
+var sidebarPlaceholders = map[WorkbenchView]string{
+	ViewSessions: "会话列表（3.2 迁移）",
+	ViewDevices:  "设备列表（3.4 迁移）",
+	ViewAdd:      "发现与配对（3.4 迁移）",
+	ViewSettings: "设置入口（3.5 迁移）",
+}
+
+var (
+	bgColor        = s.RGB(245, 245, 245)
+	textColor      = s.RGB(31, 35, 41)
+	secondaryColor = s.RGB(78, 85, 97)
+)
+
+// View 绘制工作台壳：64px 导航栏 + 可折叠侧栏槽 + 主区占位。
+// 面板内容由 3.2–3.5 任务填充；折叠状态由 shell 在建模前经
+// SetSidebarCollapsed 恢复。
 func View() {
-	st := store.Default()
-	ui.Column().
-		Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(10)).
+	ui.Row().
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor)).
 		Children(func() {
-			ui.Text("shareme · mygo 壳调试面板").Style(s.FontSize(20), s.FontWeight(s.Bold))
+			navRail()
+			sidebarSlot()
+			mainPane()
+		})
+}
+
+func sidebarSlot() {
+	ui.Box().
+		Style(
+			s.Width(func() float32 {
+				if collapsedNow() {
+					return 0
+				}
+				return 280
+			}),
+			s.Height(s.Fill),
+			s.Background(railBg),
+		).
+		Children(func() {
 			ui.Text(func() string {
-				st.Version().Get()
-				return fmt.Sprintf("事件 seq = %d", st.CurrentSeq())
-			})
+				if collapsedNow() {
+					return ""
+				}
+				return sidebarPlaceholders[activeView.Get()]
+			}).Style(
+				s.Padding(16),
+				s.FontSize(12),
+				s.TextColor(secondaryColor),
+			)
+		})
+}
+
+func mainPane() {
+	ui.Column().
+		Style(
+			s.Grow(1),
+			s.Height(s.Fill),
+			s.Background(bgColor),
+			s.Padding(24),
+			s.Gap(6),
+		).
+		Children(func() {
 			ui.Text(func() string {
-				st.Version().Get()
-				sn := st.Snapshot()
-				return fmt.Sprintf("节点 %d · 配对 %d · 会话 %d · 消息 %d · 传输 %d · 健康项 %d",
-					len(sn.Peers), len(sn.Pairings), len(sn.Conversations), len(sn.Messages), len(sn.Transfers), len(sn.Health))
-			})
-			ui.Text(func() string {
-				st.Version().Get()
-				return "更新：" + st.UpdateStatus()
-			})
-			ui.Text("最近事件（新在上）：").Style(s.FontWeight(s.Semibold))
-			ui.List(
-				func() []api.Event {
-					st.Version().Get()
-					return st.RecentEvents()
-				},
-				func(ev api.Event) int64 { return ev.EventSeq },
-				func(ev api.Event, _ ui.ListRow) {
-					ui.Textf("#%d %s", ev.EventSeq, ev.Kind)
-				},
-			).Style(s.Grow(1))
+				return mainLabels[activeView.Get()]
+			}).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
+			ui.Text("面板待迁移（Phase 3.2–3.5）").
+				Style(s.FontSize(12), s.TextColor(secondaryColor))
 		})
 }

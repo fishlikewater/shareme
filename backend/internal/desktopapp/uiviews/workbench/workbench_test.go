@@ -1,0 +1,135 @@
+package workbench
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestWorkbenchDefaultsToSessions(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if !tester.HasText("会话工作区") {
+		t.Fatalf("default main pane missing, texts=%q", tester.Texts())
+	}
+	if !tester.HasText("会话列表（3.2 迁移）") {
+		t.Fatalf("default sidebar placeholder missing, texts=%q", tester.Texts())
+	}
+}
+
+func TestWorkbenchEntrySwitchChangesMainPane(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if err := tester.Click("设备"); err != nil {
+		t.Fatalf("click 设备: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("设备工作区") {
+		t.Fatalf("main pane not switched to devices, texts=%q", tester.Texts())
+	}
+	if tester.HasText("会话工作区") {
+		t.Fatalf("sessions main pane still shown, texts=%q", tester.Texts())
+	}
+
+	if err := tester.Click("设置"); err != nil {
+		t.Fatalf("click 设置: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("设置工作区") {
+		t.Fatalf("main pane not switched to settings, texts=%q", tester.Texts())
+	}
+}
+
+func TestWorkbenchSidebarCollapseHidesContent(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	var toggles []bool
+	SetHooks(Hooks{OnSidebarToggled: func(collapsed bool) { toggles = append(toggles, collapsed) }})
+	defer SetHooks(Hooks{})
+
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if err := tester.Click("«"); err != nil {
+		t.Fatalf("click collapse: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("会话列表（3.2 迁移）") {
+		t.Fatalf("sidebar content still visible when collapsed, texts=%q", tester.Texts())
+	}
+	if len(toggles) != 1 || !toggles[0] {
+		t.Fatalf("toggles = %v, want [true]", toggles)
+	}
+
+	if err := tester.Click("»"); err != nil {
+		t.Fatalf("click expand: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("会话列表（3.2 迁移）") {
+		t.Fatalf("sidebar content not restored, texts=%q", tester.Texts())
+	}
+	if len(toggles) != 2 || toggles[1] {
+		t.Fatalf("toggles = %v, want [true false]", toggles)
+	}
+}
+
+func TestWorkbenchStartsCollapsedFromPreference(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	SetSidebarCollapsed(true)
+
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if tester.HasText("会话列表（3.2 迁移）") {
+		t.Fatalf("sidebar shown despite collapsed preference, texts=%q", tester.Texts())
+	}
+	if !tester.HasText("»") {
+		t.Fatalf("collapse button should offer expand, texts=%q", tester.Texts())
+	}
+}
+
+func TestWorkbenchUnreadBadgeVisible(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(120))
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if !tester.HasText("99+") {
+		t.Fatalf("unread badge missing in full shell, texts=%q", tester.Texts())
+	}
+}
+
+func TestWorkbenchSidebarWidthReflectsCollapse(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	expanded, ok := tester.Find("会话工作区")
+	if !ok || expanded.X < 300 {
+		t.Fatalf("expanded main pane X = %v (ok=%v), want >= 300", expanded.X, ok)
+	}
+
+	if err := tester.Click("«"); err != nil {
+		t.Fatalf("click collapse: %v", err)
+	}
+	tester.Frame()
+	collapsed, ok := tester.Find("会话工作区")
+	if !ok || collapsed.X > 150 {
+		t.Fatalf("collapsed main pane X = %v (ok=%v), want <= 150", collapsed.X, ok)
+	}
+}
+
+func TestToggleSidebarWithoutHooks(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+
+	toggleSidebar()
+	if !SidebarCollapsedSignal().Get() {
+		t.Fatalf("toggleSidebar without hooks: not collapsed")
+	}
+	toggleSidebar()
+	if SidebarCollapsedSignal().Get() {
+		t.Fatalf("toggleSidebar without hooks: not expanded")
+	}
+}

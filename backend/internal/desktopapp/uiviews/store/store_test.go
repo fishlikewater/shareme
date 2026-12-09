@@ -269,3 +269,32 @@ func TestSyncErrorSetAndClear(t *testing.T) {
 		t.Fatalf("sync error must clear, got %q", got)
 	}
 }
+
+func TestChatWindowSetAndGet(t *testing.T) {
+	s := newTestStore(0)
+	if w := s.ChatWindow(); w.ConversationID != "" {
+		t.Fatalf("initial chat window = %+v, want zero", w)
+	}
+	s.SetChatWindow(ChatWindow{ConversationID: "c1", HasMore: true, NextCursor: "cur"})
+	w := s.ChatWindow()
+	if w.ConversationID != "c1" || !w.HasMore || w.NextCursor != "cur" {
+		t.Fatalf("chat window = %+v", w)
+	}
+}
+
+func TestUpsertMessageBypassesSeqGate(t *testing.T) {
+	s := newTestStore(5)
+	s.UpsertMessage(appruntime.MessageSnapshot{
+		MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1", Direction: "outgoing", Body: "hi",
+	})
+	sn := s.Snapshot()
+	if len(sn.Messages) != 1 || sn.Messages[0].MessageID != "m1" {
+		t.Fatalf("messages = %+v", sn.Messages)
+	}
+	if len(sn.Conversations) != 1 {
+		t.Fatalf("conversation must be ensured: %+v", sn.Conversations)
+	}
+	if got := s.CurrentSeq(); got != 5 {
+		t.Fatalf("seq must stay 5, got %d", got)
+	}
+}

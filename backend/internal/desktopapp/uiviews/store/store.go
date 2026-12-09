@@ -22,6 +22,7 @@ type Store struct {
 	recent     []api.Event
 	updateNote string
 	syncError  string
+	chatWindow ChatWindow
 	version    *ui.Signal[int]
 	invalidate func()
 }
@@ -334,6 +335,38 @@ func (s *Store) Ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.ready
+}
+
+// ChatWindow 是聊天历史窗口的内存态：older 分页、游标、加载/错误与锚定标记。
+type ChatWindow struct {
+	ConversationID string
+	OlderMessages  []appruntime.MessageSnapshot
+	HasMore        bool
+	NextCursor     string
+	Loading        bool
+	Error          string
+	Anchored       bool
+}
+
+func (s *Store) ChatWindow() ChatWindow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.chatWindow
+}
+
+func (s *Store) SetChatWindow(w ChatWindow) {
+	s.mu.Lock()
+	s.chatWindow = w
+	s.mu.Unlock()
+	s.bump()
+}
+
+// UpsertMessage 应用单条消息（如发送响应），不做 seq 门槛；归约语义同事件。
+func (s *Store) UpsertMessage(m appruntime.MessageSnapshot) {
+	s.mu.Lock()
+	s.snapshot = applyMessage(s.snapshot, m)
+	s.mu.Unlock()
+	s.bump()
 }
 
 // UpsertConversation 覆盖单个会话快照（如标记已读响应），不做 seq 门槛。

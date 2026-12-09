@@ -17,9 +17,11 @@ func SetSelectedConversationID(id string) { selectedConversationID.Set(id) }
 
 func SelectedConversationIDSignal() *ui.Signal[string] { return selectedConversationID }
 
-// selectSessionByID 置选中信号并交给壳（壳负责异步标记已读）。
+// selectSessionByID 置选中信号并交给壳（壳负责异步标记已读）；
+// 切换会话时清空上一个会话残留的发送错误提示。
 func selectSessionByID(id string) {
 	selectedConversationID.Set(id)
+	composerError.Set("")
 	if viewHooks.OnSelectConversation != nil {
 		viewHooks.OnSelectConversation(id)
 	}

@@ -3,8 +3,6 @@ package workbench
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
 var mainLabels = map[WorkbenchView]string{
@@ -70,9 +68,19 @@ func sidebarSlot() {
 }
 
 func mainPane() {
+	ui.Box().
+		Style(s.Grow(1), s.Height(s.Fill)).
+		Children(func() {
+			ui.Show(func() bool {
+				return activeView.Get() == ViewSessions && selectedConversationID.Get() != ""
+			}, chatPanel, legacyMainPane)
+		})
+}
+
+func legacyMainPane() {
 	ui.Column().
 		Style(
-			s.Grow(1),
+			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(bgColor),
 			s.Padding(24),
@@ -83,12 +91,9 @@ func mainPane() {
 				return mainLabels[activeView.Get()]
 			}).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
 			ui.Text(func() string {
-				st := store.Default()
-				st.Version().Get()
-				if activeView.Get() == ViewSessions {
-					if label := selectedSessionLabel(st.Snapshot()); label != "" {
-						return "已选择会话：" + label
-					}
+				if activeView.Get() == ViewSessions && selectedConversationID.Get() != "" {
+					// 选中会话时主区由 chatPanel 接管，不走占位。
+					return ""
 				}
 				return "面板待迁移（Phase 3.2–3.5）"
 			}).Style(s.FontSize(12), s.TextColor(secondaryColor))

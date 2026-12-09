@@ -7,6 +7,8 @@ import "github.com/egoist/mygo/ui"
 type Hooks struct {
 	OnSidebarToggled     func(collapsed bool)
 	OnSelectConversation func(conversationID string)
+	OnLoadOlder          func()
+	OnSendText           func(conversationID, body string)
 }
 
 var viewHooks Hooks

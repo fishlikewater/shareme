@@ -41,10 +41,20 @@ func (s *mygoShell) setup() {
 	workbench.SetSidebarCollapsed(initialWorkbenchCollapsed(dataDir))
 	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile))
 	s.markRead = newMarkReadTracker()
+	history := newChatHistory(store.Default(), s.desktopApp.ListMessageHistory)
 	workbench.SetHooks(workbench.Hooks{
 		OnSidebarToggled: saver.Save,
 		OnSelectConversation: func(conversationID string) {
 			selectConversation(store.Default(), s.markRead, s.desktopApp.MarkConversationRead, conversationID)
+			history.Open(conversationID)
+		},
+		OnLoadOlder: history.LoadOlder,
+		OnSendText: func(conversationID, body string) {
+			sendChatText(store.Default(), s.desktopApp.SendText, func(conversationID string, ok bool, errMsg string) {
+				s.win.Update(func() {
+					workbench.NotifySendResult(conversationID, ok, errMsg)
+				})
+			}, conversationID, body)
 		},
 	})
 

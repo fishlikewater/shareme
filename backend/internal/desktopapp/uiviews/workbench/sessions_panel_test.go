@@ -158,7 +158,7 @@ func TestSessionsPanelEmptyStateAndError(t *testing.T) {
 	}
 }
 
-func TestWorkbenchMainPaneShowsSelectedSession(t *testing.T) {
+func TestWorkbenchMainPaneShowsChatAfterSelect(t *testing.T) {
 	resetWorkbench(t, sessionSnapshot())
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
@@ -167,8 +167,11 @@ func TestWorkbenchMainPaneShowsSelectedSession(t *testing.T) {
 		t.Fatalf("click row: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("已选择会话：项目 A") {
-		t.Fatalf("main pane selected line missing, texts=%q", tester.Texts())
+	if !tester.HasText("还没有消息，先发一条试试看。") {
+		t.Fatalf("chat panel missing after select, texts=%q", tester.Texts())
+	}
+	if tester.HasText("面板待迁移（Phase 3.2–3.5）") {
+		t.Fatalf("legacy placeholder must be replaced by chat panel")
 	}
 }
 

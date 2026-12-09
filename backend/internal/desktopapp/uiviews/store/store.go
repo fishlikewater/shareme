@@ -2,6 +2,7 @@ package store
 
 import (
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,17 +15,20 @@ const recentLimit = 50
 // Store 持有 bootstrap 快照与事件序号，语义对齐前端 snapshot-store 的
 // applyAgentEvent：事件归约在锁内完成，视图只读快照并依赖 Version signal。
 type Store struct {
-	mu         sync.Mutex
-	snapshot   appruntime.BootstrapSnapshot
-	seq        int64
-	ready      bool
-	pending    []api.Event
-	recent     []api.Event
-	updateNote string
-	syncError  string
-	chatWindow ChatWindow
-	version    *ui.Signal[int]
-	invalidate func()
+	mu             sync.Mutex
+	snapshot       appruntime.BootstrapSnapshot
+	seq            int64
+	ready          bool
+	pending        []api.Event
+	recent         []api.Event
+	updateNote     string
+	syncError      string
+	chatWindow     ChatWindow
+	unreadBoundary UnreadBoundary
+	copiedMessage  string
+	copiedAt       time.Time
+	version        *ui.Signal[int]
+	invalidate     func()
 }
 
 const pendingLimit = 256
@@ -378,6 +382,87 @@ func (s *Store) UpsertConversation(c appruntime.ConversationSnapshot) {
 	s.snapshot = upsertConversation(s.snapshot, c)
 	s.mu.Unlock()
 	s.bump()
+}
+
+// UnreadBoundary 是选中未读会话时的「以下为新消息」分界（lastReadAt）。
+// 与会话窗口分离：历史加载替换窗口不影响分界，标记已读成功后清除。
+type UnreadBoundary struct {
+	ConversationID string
+	LastReadAt     string
+}
+
+// SetUnreadBoundary 覆盖未读分界（选中带未读会话时由协调器设置）。
+func (s *Store) SetUnreadBoundary(b UnreadBoundary) {
+	s.mu.Lock()
+	changed := s.unreadBoundary != b
+	s.unreadBoundary = b
+	s.mu.Unlock()
+	if changed {
+		s.bump()
+	}
+}
+
+func (s *Store) UnreadBoundary() UnreadBoundary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unreadBoundary
+}
+
+// ClearUnreadBoundary 只清除指定会话的分界，串会话的已读响应不误清。
+func (s *Store) ClearUnreadBoundary(conversationID string) {
+	if conversationID == "" {
+		return
+	}
+	s.mu.Lock()
+	changed := s.unreadBoundary.ConversationID == conversationID
+	if changed {
+		s.unreadBoundary = UnreadBoundary{}
+	}
+	s.mu.Unlock()
+	if changed {
+		s.bump()
+	}
+}
+
+// RemoveMessage 从快照与聊天窗口移除单条消息（删除落库成功后调用）。
+func (s *Store) RemoveMessage(messageID string) {
+	if messageID == "" {
+		return
+	}
+	s.mu.Lock()
+	messages := make([]appruntime.MessageSnapshot, 0, len(s.snapshot.Messages))
+	for _, m := range s.snapshot.Messages {
+		if m.MessageID != messageID {
+			messages = append(messages, m)
+		}
+	}
+	s.snapshot.Messages = messages
+	if len(s.chatWindow.OlderMessages) > 0 {
+		older := make([]appruntime.MessageSnapshot, 0, len(s.chatWindow.OlderMessages))
+		for _, m := range s.chatWindow.OlderMessages {
+			if m.MessageID != messageID {
+				older = append(older, m)
+			}
+		}
+		s.chatWindow.OlderMessages = older
+	}
+	s.mu.Unlock()
+	s.bump()
+}
+
+// SetCopiedMessage 记录「已复制」提示的消息与时间；视图按时间窗自行过期。
+func (s *Store) SetCopiedMessage(messageID string, at time.Time) {
+	s.mu.Lock()
+	s.copiedMessage = messageID
+	s.copiedAt = at
+	s.mu.Unlock()
+	s.bump()
+}
+
+func (s *Store) CopiedMessage() (string, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.copiedMessage, s.copiedAt
 }
 
 // SetSyncError 记录/清空静默刷新错误提示。

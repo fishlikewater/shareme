@@ -56,6 +56,13 @@ func (s *mygoShell) setup() {
 				})
 			}, conversationID, body)
 		},
+		OnDeleteMessage: func(messageID string) {
+			deleteChatMessage(store.Default(), s.desktopApp.RemoveMessage, func(messageID string, err error) {
+				s.win.Update(func() {
+					workbench.NotifyDeleteResult(messageID, err)
+				})
+			}, messageID)
+		},
 	})
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{

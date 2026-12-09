@@ -278,3 +278,39 @@ func TestBuildChatMessagesAttachesTransfers(t *testing.T) {
 		t.Fatalf("f2 must have no transfer")
 	}
 }
+
+func TestFindUnreadDividerIndex(t *testing.T) {
+	messages := []ChatMessage{
+		{MessageID: "m1", Direction: "incoming", CreatedAt: "2026-04-10T07:00:00Z"},
+		{MessageID: "m2", Direction: "outgoing", CreatedAt: "2026-04-10T07:10:00Z"},
+		{MessageID: "m3", Direction: "incoming", CreatedAt: "2026-04-10T07:20:00Z"},
+		{MessageID: "m4", Direction: "incoming", CreatedAt: "2026-04-10T07:30:00Z"},
+	}
+
+	if got := findUnreadDividerIndex(messages, ""); got != -1 {
+		t.Fatalf("empty boundary index = %d, want -1", got)
+	}
+	if got := findUnreadDividerIndex(messages, "not-a-time"); got != -1 {
+		t.Fatalf("invalid boundary index = %d, want -1", got)
+	}
+	// boundary 07:05：首条晚于边界的 incoming 是 m3（m2 为 outgoing 跳过）
+	if got := findUnreadDividerIndex(messages, "2026-04-10T07:05:00Z"); got != 2 {
+		t.Fatalf("boundary before m3 index = %d, want 2", got)
+	}
+	// boundary 恰好等于 m3 时间：严格大于才命中 m4
+	if got := findUnreadDividerIndex(messages, "2026-04-10T07:20:00Z"); got != 3 {
+		t.Fatalf("equal-boundary index = %d, want 3 (strictly after)", got)
+	}
+	if got := findUnreadDividerIndex(messages, "2026-04-10T08:00:00Z"); got != -1 {
+		t.Fatalf("boundary after all index = %d, want -1", got)
+	}
+
+	withBadTime := append([]ChatMessage{}, messages...)
+	withBadTime[2].CreatedAt = "bad-time"
+	if got := findUnreadDividerIndex(withBadTime, "2026-04-10T07:05:00Z"); got != 3 {
+		t.Fatalf("invalid createdAt must be skipped, index = %d, want 3", got)
+	}
+	if got := findUnreadDividerIndex(nil, "2026-04-10T07:05:00Z"); got != -1 {
+		t.Fatalf("empty list index = %d, want -1", got)
+	}
+}

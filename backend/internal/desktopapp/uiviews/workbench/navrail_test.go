@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,9 +20,12 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	st.SetInvalidate(func() { st.Version().Update(func(v int) int { return v + 1 }) })
 	st.SetSyncError("")
 	st.SetChatWindow(store.ChatWindow{})
+	st.SetUnreadBoundary(store.UnreadBoundary{})
+	st.SetCopiedMessage("", time.Time{})
 	SetComposerDraft("")
 	composerError.Set("")
 	composerSending.Set(false)
+	chatCommandError.Set("")
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)

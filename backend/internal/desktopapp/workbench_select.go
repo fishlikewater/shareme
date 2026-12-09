@@ -34,22 +34,33 @@ func (t *markReadTracker) release(conversationID string) {
 	t.mu.Unlock()
 }
 
-// selectConversation 处理会话选择：未读会话异步标记已读（单飞防重），
-// 响应回写快照；失败仅记录日志。语义对齐 v3 AppShell 选中标记已读。
+// selectConversation 处理会话选择：带未读的会话先记录未读分界（lastReadAt），
+// 再异步标记已读（单飞防重）；成功后清除分界并回写快照，失败仅记录日志。
+// 语义对齐 v3 AppShell 选中标记已读与 unreadBoundary 时序。
 func selectConversation(
 	st *store.Store,
 	tracker *markReadTracker,
 	markRead func(string) (appruntime.ConversationSnapshot, error),
 	conversationID string,
 ) {
-	unread := 0
+	var target *appruntime.ConversationSnapshot
 	for _, conversation := range st.Snapshot().Conversations {
 		if conversation.ConversationID == conversationID {
-			unread = conversation.UnreadCount
+			found := conversation
+			target = &found
 			break
 		}
 	}
-	if unread <= 0 || !tracker.acquire(conversationID) {
+	if target == nil || target.UnreadCount <= 0 {
+		return
+	}
+	if target.LastReadAt != "" {
+		st.SetUnreadBoundary(store.UnreadBoundary{
+			ConversationID: conversationID,
+			LastReadAt:     target.LastReadAt,
+		})
+	}
+	if !tracker.acquire(conversationID) {
 		return
 	}
 	go func() {
@@ -60,5 +71,6 @@ func selectConversation(
 			return
 		}
 		st.UpsertConversation(updated)
+		st.ClearUnreadBoundary(conversationID)
 	}()
 }

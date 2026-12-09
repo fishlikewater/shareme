@@ -3,6 +3,7 @@ package store
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"shareme/backend/internal/api"
 	appruntime "shareme/backend/internal/app"
@@ -296,5 +297,86 @@ func TestUpsertMessageBypassesSeqGate(t *testing.T) {
 	}
 	if got := s.CurrentSeq(); got != 5 {
 		t.Fatalf("seq must stay 5, got %d", got)
+	}
+}
+
+func TestRemoveMessageFiltersSnapshotAndWindow(t *testing.T) {
+	s := newTestStore(0)
+	s.Init(appruntime.BootstrapSnapshot{
+		Messages: []appruntime.MessageSnapshot{
+			{MessageID: "m1", ConversationID: "c1", Body: "a"},
+			{MessageID: "m2", ConversationID: "c1", Body: "b"},
+			{MessageID: "m3", ConversationID: "c2", Body: "c"},
+		},
+	}, 0)
+	s.SetChatWindow(ChatWindow{
+		ConversationID: "c1",
+		OlderMessages: []appruntime.MessageSnapshot{
+			{MessageID: "old1", ConversationID: "c1"},
+			{MessageID: "m2", ConversationID: "c1"},
+		},
+	})
+
+	s.RemoveMessage("m2")
+	sn := s.Snapshot()
+	if len(sn.Messages) != 2 || sn.Messages[0].MessageID != "m1" || sn.Messages[1].MessageID != "m3" {
+		t.Fatalf("snapshot after remove = %+v", sn.Messages)
+	}
+	window := s.ChatWindow()
+	if len(window.OlderMessages) != 1 || window.OlderMessages[0].MessageID != "old1" {
+		t.Fatalf("window older after remove = %+v", window.OlderMessages)
+	}
+	if window.ConversationID != "c1" {
+		t.Fatalf("window identity must stay, got %+v", window)
+	}
+
+	s.RemoveMessage("missing")
+	if got := len(s.Snapshot().Messages); got != 2 {
+		t.Fatalf("removing unknown id must not change snapshot: %d", got)
+	}
+
+	s.RemoveMessage("")
+	if got := len(s.Snapshot().Messages); got != 2 {
+		t.Fatalf("empty id must be a no-op: %d", got)
+	}
+}
+
+func TestUnreadBoundarySetAndClearScoped(t *testing.T) {
+	s := newTestStore(0)
+	s.SetUnreadBoundary(UnreadBoundary{ConversationID: "c1", LastReadAt: "2026-04-10T07:00:00Z"})
+	if b := s.UnreadBoundary(); b.ConversationID != "c1" || b.LastReadAt != "2026-04-10T07:00:00Z" {
+		t.Fatalf("boundary = %+v", b)
+	}
+
+	s.ClearUnreadBoundary("c2")
+	if b := s.UnreadBoundary(); b.ConversationID != "c1" {
+		t.Fatalf("foreign conversation clear must not touch boundary: %+v", b)
+	}
+
+	s.ClearUnreadBoundary("c1")
+	if b := s.UnreadBoundary(); b != (UnreadBoundary{}) {
+		t.Fatalf("boundary must clear for matching conversation: %+v", b)
+	}
+
+	s.ClearUnreadBoundary("")
+	if b := s.UnreadBoundary(); b != (UnreadBoundary{}) {
+		t.Fatalf("empty clear must be a no-op: %+v", b)
+	}
+}
+
+func TestCopiedMessageSetAndExpire(t *testing.T) {
+	s := newTestStore(0)
+	if id, at := s.CopiedMessage(); id != "" || !at.IsZero() {
+		t.Fatalf("initial copied = (%q,%v)", id, at)
+	}
+	before := time.Now()
+	s.SetCopiedMessage("m1", before)
+	id, at := s.CopiedMessage()
+	if id != "m1" || !at.Equal(before) {
+		t.Fatalf("copied = (%q,%v), want m1 at %v", id, at, before)
+	}
+	s.SetCopiedMessage("", time.Time{})
+	if id, at := s.CopiedMessage(); id != "" || !at.IsZero() {
+		t.Fatalf("copied reset = (%q,%v)", id, at)
 	}
 }

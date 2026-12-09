@@ -82,6 +82,31 @@ func transfersByMessageID(transfers []appruntime.TransferSnapshot) map[string]*a
 	return byID
 }
 
+// findUnreadDividerIndex 返回未读分隔线锚点：boundary 之后首条 incoming
+// 消息的索引；boundary 为空或非法返回 -1。对齐 v3 未读分隔线语义。
+func findUnreadDividerIndex(messages []ChatMessage, boundary string) int {
+	if boundary == "" {
+		return -1
+	}
+	boundaryAt, ok := parseTimestamp(boundary)
+	if !ok {
+		return -1
+	}
+	for i, message := range messages {
+		if message.Direction != "incoming" {
+			continue
+		}
+		createdAt, ok := parseTimestamp(message.CreatedAt)
+		if !ok {
+			continue
+		}
+		if createdAt.After(boundaryAt) {
+			return i
+		}
+	}
+	return -1
+}
+
 // chatListStatus 对齐 v3 ChatMessageList 顶部状态文案优先级。
 func chatListStatus(hasMore, loading bool, errMsg string, count int) string {
 	if loading {

@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -512,4 +513,189 @@ func countExactText(tester *ui.Tester, want string) int {
 		}
 	}
 	return count
+}
+
+func TestChatBubbleCopyWritesClipboardAndShowsTip(t *testing.T) {
+	tester, st := setupChat(t)
+
+	if got := countExactText(tester, "复制"); got != 2 {
+		t.Fatalf("copy buttons = %d, want 2 (one per text bubble)", got)
+	}
+	if got := countExactText(tester, "删除"); got != 2 {
+		t.Fatalf("delete buttons = %d, want 2", got)
+	}
+	if tester.HasText("已复制") {
+		t.Fatalf("tip must not show before copy, texts=%q", tester.Texts())
+	}
+
+	if err := tester.Click("复制"); err != nil {
+		t.Fatalf("click copy: %v", err)
+	}
+	// 剪贴板写入经粘贴回读验证（Cmd+V 为平台快捷键：Windows=Ctrl）
+	if err := tester.Focus("输入消息，Enter 发送"); err != nil {
+		t.Fatalf("focus composer: %v", err)
+	}
+	tester.Key(ui.Cmd, ui.KeyV)
+	if got := ComposerDraftSignal().Get(); got != "我发的" {
+		t.Fatalf("clipboard paste = %q, want outgoing body 我发的", got)
+	}
+	SetComposerDraft("")
+
+	if got := countExactText(tester, "已复制"); got != 1 {
+		t.Fatalf("copied tip nodes = %d, want 1, texts=%q", got, tester.Texts())
+	}
+
+	// 过期等价验证：把提示时间拨回窗口外，Version tick 后提示消失
+	st.SetCopiedMessage("m1", time.Now().Add(-2*time.Second))
+	tester.Frame()
+	if tester.HasText("已复制") {
+		t.Fatalf("tip must expire after tick, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatBubbleDeleteInvokesHookAndClearsError(t *testing.T) {
+	tester, st := setupChat(t)
+	deleted := make([]string, 0, 1)
+	SetHooks(Hooks{OnDeleteMessage: func(messageID string) { deleted = append(deleted, messageID) }})
+	defer SetHooks(Hooks{})
+
+	// 先放一条失败行，触发删除时清空
+	NotifyDeleteResult("m1", errors.New("boom"))
+	tester.Frame()
+	if !tester.HasText("删除消息失败") {
+		t.Fatalf("delete error line missing, texts=%q", tester.Texts())
+	}
+
+	if err := tester.Click("删除"); err != nil {
+		t.Fatalf("click delete: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "m1" {
+		t.Fatalf("delete hook calls = %v, want [m1]", deleted)
+	}
+	if tester.HasText("删除消息失败") {
+		t.Fatalf("starting a delete must clear stale error, texts=%q", tester.Texts())
+	}
+
+	// 协调器成功后从 store 移除：气泡即时消失（无需等同步 tick）
+	st.RemoveMessage("m1")
+	tester.Frame()
+	if tester.HasText("我发的") {
+		t.Fatalf("deleted message must disappear, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatDeleteFailureShowsErrorLine(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	NotifyDeleteResult("m2", errors.New("disk gone"))
+	tester.Frame()
+	if !tester.HasText("删除消息失败") {
+		t.Fatalf("failure notify must show error line, texts=%q", tester.Texts())
+	}
+	NotifyDeleteResult("m2", nil)
+	tester.Frame()
+	if tester.HasText("删除消息失败") {
+		t.Fatalf("success notify must clear error line, texts=%q", tester.Texts())
+	}
+}
+
+func TestFileCardDeleteButtons(t *testing.T) {
+	tester := setupFileChat(t)
+	deleted := make([]string, 0, 1)
+	SetHooks(Hooks{OnDeleteMessage: func(messageID string) { deleted = append(deleted, messageID) }})
+	defer SetHooks(Hooks{})
+
+	// 文件卡：5 张可删（mf1/mf2/mf3/mf4/mf6）+ 文本气泡 1 = 6 个「删除」；缺失卡 2 个「清除」
+	if got := countExactText(tester, "删除"); got != 6 {
+		t.Fatalf("delete buttons = %d, want 6 (5 file cards + 1 text bubble), texts=%q", got, tester.Texts())
+	}
+	if got := countExactText(tester, "清除"); got != 2 {
+		t.Fatalf("clear buttons = %d, want 2 (missing cards)", got)
+	}
+	if err := tester.Click("清除"); err != nil {
+		t.Fatalf("click clear: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "mf5" {
+		t.Fatalf("clear hook calls = %v, want [mf5]", deleted)
+	}
+}
+
+func TestUnreadDividerRendering(t *testing.T) {
+	st := resetWorkbench(t, chatSnapshot())
+	SetSelectedConversationID("conv-a")
+	openChatWindow(st, "conv-a", false)
+	boundaryAt := time.Now().Add(-90 * time.Second).Format(time.RFC3339)
+	st.SetUnreadBoundary(store.UnreadBoundary{ConversationID: "conv-a", LastReadAt: boundaryAt})
+
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if got := countExactText(tester, "以下为新消息"); got != 1 {
+		t.Fatalf("divider nodes = %d, want 1, texts=%q", got, tester.Texts())
+	}
+	// 分隔线位于「我发的」（boundary 前）与「收到的」（boundary 后）之间
+	texts := tester.Texts()
+	dividerAt, outgoingAt, incomingAt := -1, -1, -1
+	for i, text := range texts {
+		switch text {
+		case "以下为新消息":
+			dividerAt = i
+		case "我发的":
+			outgoingAt = i
+		case "收到的":
+			incomingAt = i
+		}
+	}
+	if dividerAt < 0 || outgoingAt < 0 || incomingAt < 0 || !(outgoingAt < dividerAt && dividerAt < incomingAt) {
+		t.Fatalf("divider position wrong: outgoing=%d divider=%d incoming=%d texts=%q", outgoingAt, dividerAt, incomingAt, texts)
+	}
+
+	// 其他会话的边界不显示分隔线
+	st.SetUnreadBoundary(store.UnreadBoundary{ConversationID: "conv-b", LastReadAt: boundaryAt})
+	tester.Frame()
+	if tester.HasText("以下为新消息") {
+		t.Fatalf("foreign conversation boundary must not show divider, texts=%q", tester.Texts())
+	}
+
+	// 标记已读成功清除边界后消失
+	st.SetUnreadBoundary(store.UnreadBoundary{ConversationID: "conv-a", LastReadAt: boundaryAt})
+	tester.Frame()
+	if !tester.HasText("以下为新消息") {
+		t.Fatalf("divider missing after boundary re-set, texts=%q", tester.Texts())
+	}
+	st.ClearUnreadBoundary("conv-a")
+	tester.Frame()
+	if tester.HasText("以下为新消息") {
+		t.Fatalf("divider must disappear after boundary cleared, texts=%q", tester.Texts())
+	}
+
+	// boundary 为空或无匹配消息时不显示
+	st.SetUnreadBoundary(store.UnreadBoundary{ConversationID: "conv-a"})
+	tester.Frame()
+	if tester.HasText("以下为新消息") {
+		t.Fatalf("empty boundary must not show divider, texts=%q", tester.Texts())
+	}
+	st.SetUnreadBoundary(store.UnreadBoundary{ConversationID: "conv-a", LastReadAt: time.Now().Add(time.Minute).Format(time.RFC3339)})
+	tester.Frame()
+	if tester.HasText("以下为新消息") {
+		t.Fatalf("future boundary must not show divider, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatCommandErrorClearsOnConversationSwitch(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	NotifyDeleteResult("m1", errors.New("boom"))
+	tester.Frame()
+	if !tester.HasText("删除消息失败") {
+		t.Fatalf("delete error line missing, texts=%q", tester.Texts())
+	}
+	selectSessionByID("conv-b")
+	tester.Frame()
+	if got := ChatCommandErrorSignal().Get(); got != "" {
+		t.Fatalf("conversation switch must clear command error, got %q", got)
+	}
+	if tester.HasText("删除消息失败") {
+		t.Fatalf("delete error line must disappear after switch, texts=%q", tester.Texts())
+	}
 }

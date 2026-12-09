@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"shareme/backend/internal/buildinfo"
+	"shareme/backend/internal/desktopapp/uiviews/floatball"
 	"shareme/backend/internal/desktopapp/uiviews/store"
 	"shareme/backend/internal/desktopapp/uiviews/workbench"
 	"shareme/backend/internal/updater"
@@ -22,6 +24,7 @@ var trayIconPNG []byte
 type mygoShell struct {
 	desktopApp *DesktopApp
 	win        *mygo.Window
+	ball       *floatballWindow
 	tray       *mygo.Tray
 	quitting   atomic.Bool
 }
@@ -46,6 +49,19 @@ func (s *mygoShell) setup() {
 		e.PreventDefault()
 		s.win.Hide()
 	})
+	floatball.SetHooks(floatball.Hooks{
+		OnToggleWorkbench: s.toggleMainWindow,
+		BuildMenu:         s.buildBallMenu,
+		OnFileDragOver:    func(over bool) { s.ball.handleFileDragOver(over) },
+		OnFileDrop: func(files []string) {
+			log.Printf("floatball element drop: %d files", len(files))
+			s.ball.quickSendAtPointer(files)
+		},
+	})
+	s.ball = newFloatballWindow(s)
+	s.ball.create()
+	s.win.OnEnterFullScreen(func() { s.ball.hide() })
+	s.win.OnLeaveFullScreen(func() { s.ball.show() })
 	store.Default().SetInvalidate(func() {
 		s.win.Update(func() {
 			store.Default().Version().Update(func(v int) int { return v + 1 })
@@ -57,6 +73,7 @@ func (s *mygoShell) setup() {
 		ToolTip: "shareme",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
 			{Label: "打开工作台", Click: func(*mygo.MenuItem, *mygo.Window) { s.showMainWindow() }},
+			{Label: "显示浮球", Click: func(*mygo.MenuItem, *mygo.Window) { s.ball.show() }},
 			{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { s.quit() }},
 		}),
 	})
@@ -82,7 +99,8 @@ func (s *mygoShell) showMainWindow() {
 }
 
 func (s *mygoShell) toggleMainWindow() {
-	if s.win.IsVisible() {
+	// 与 v3 一致：可见且聚焦才隐藏；可见但未聚焦（被其他应用盖住）时拉到前台。
+	if mainWindowShouldHide(s.win.IsVisible(), s.win.IsFocused()) {
 		s.win.Hide()
 		return
 	}
@@ -90,7 +108,12 @@ func (s *mygoShell) toggleMainWindow() {
 }
 
 func (s *mygoShell) quit() {
-	s.quitting.Store(true)
+	if s.quitting.Swap(true) {
+		return
+	}
+	if s.ball != nil {
+		s.ball.stopTimers()
+	}
 	mygo.App.Quit()
 }
 
@@ -100,6 +123,57 @@ func (s *mygoShell) applyUpdateStatus(status updater.Status) {
 
 func (s *mygoShell) notifyUpdateAvailable(status updater.Status) {
 	store.Default().SetUpdateStatus("发现新版本：" + updateStatusSummary(status))
+}
+
+func (s *mygoShell) buildBallMenu(m *ui.Menu) {
+	m.Item("打开工作台").OnClick(s.showMainWindow)
+	m.Item("浮球置顶").Checked(s.ball.isAlwaysOnTop()).OnClick(func() {
+		s.ball.setAlwaysOnTop(!s.ball.isAlwaysOnTop())
+	})
+	m.Item("检查更新").OnClick(s.checkForUpdateManually)
+	m.Separator()
+	m.Item("关于").OnClick(s.showAboutDialog)
+	m.Item("退出").OnClick(s.quit)
+}
+
+func (s *mygoShell) checkForUpdateManually() {
+	go func() {
+		status, err := s.desktopApp.CheckForUpdate()
+		if err != nil {
+			s.showInfoDialog("检查更新失败", err.Error())
+			return
+		}
+		switch status.Phase {
+		case updater.PhaseAvailable:
+			s.showInfoDialog("发现新版本", fmt.Sprintf(
+				"shareme %s 已发布，可在“设置 → 软件更新”中下载安装。", status.LatestVersion))
+		case updater.PhaseUpToDate:
+			s.showInfoDialog("检查更新", "当前已是最新版本。")
+		case updater.PhaseError:
+			s.showInfoDialog("检查更新失败", status.Error)
+		default:
+			s.showInfoDialog("检查更新", "更新状态已刷新。")
+		}
+	}()
+}
+
+func (s *mygoShell) showAboutDialog() {
+	s.showInfoDialog("关于 shareme", fmt.Sprintf(
+		"shareme 局域网文件与消息传输\nMyGo 原生桌面版 · 版本 %s", buildinfo.Version))
+}
+
+// showInfoDialog 在 goroutine 中弹消息框：Dialog.Message 会阻塞到关闭。
+func (s *mygoShell) showInfoDialog(title, message string) {
+	go func() {
+		if _, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:    mygo.MessageInfo,
+			Title:   title,
+			Message: message,
+			Buttons: []string{"确定"},
+		}); err != nil {
+			log.Printf("info dialog %q: %v", title, err)
+		}
+	}()
 }
 
 func updateStatusSummary(status updater.Status) string {

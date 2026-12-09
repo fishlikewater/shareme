@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -87,7 +88,7 @@ func chatPanel() {
 			})
 			ui.List(chatItemsSource(st), func(message ChatMessage) string {
 				return message.MessageID
-			}, func(message ChatMessage, _ ui.ListRow) { chatBubbleRow(message) }).
+			}, func(message ChatMessage, _ ui.ListRow) { chatRow(message) }).
 				FollowEnd().
 				Style(s.Grow(1), s.Width(s.Fill))
 			ui.Show(func() bool {
@@ -165,6 +166,111 @@ func submitChat() {
 	}
 	composerSending.Set(true)
 	viewHooks.OnSendText(conversationID, body)
+}
+
+// chatRow 按消息类型分发：文件消息渲染卡片，文本走气泡。
+func chatRow(message ChatMessage) {
+	if message.Kind == "file" {
+		fileMessageCard(message)
+		return
+	}
+	chatBubbleRow(message)
+}
+
+var fileCardBg = s.RGB(255, 255, 255)
+var progressTrackBg = s.RGB(226, 232, 240)
+var progressBarBg = s.RGB(15, 118, 110)
+
+// fileMessageCard 对齐 v3 FileMessageCard：方向+时间头、文件名、进度条
+// （active+telemetry 且文件未缺失时）、比例/速率/ETA/状态 meta、缺失态。
+func fileMessageCard(message ChatMessage) {
+	outgoing := message.Direction == "outgoing"
+	state := inferTransferState(message)
+	// 对齐 v3 fileExists === false：仅入站文件带落地路径，存在性才可判定；
+	// 出站消息无路径（FilePath 为空）不视为缺失。
+	fileRemoved := message.Kind == "file" && message.FilePath != "" && !message.FileExists
+	hasTelemetry := hasTransferTelemetry(message.Transfer, state)
+	showProgress := message.Transfer != nil && message.Transfer.Active && hasTelemetry && !fileRemoved
+	percent := displayPercent(fileRawPercent(message.Transfer), state)
+
+	ui.Row().
+		Style(s.Width(s.Fill), s.Padding(4),
+			s.Justify(func() s.Alignment {
+				if outgoing {
+					return s.End
+				}
+				return s.Start
+			}()),
+		).
+		Children(func() {
+			ui.Column().
+				Style(s.Width(340), s.Gap(4),
+					s.PaddingX(12), s.PaddingY(8), s.Radius(10),
+					s.Background(fileCardBg),
+				).
+				Children(func() {
+					ui.Row().
+						Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).
+						Children(func() {
+							ui.Text(fileDirectionLabel(message.Direction)).
+								Style(s.FontSize(9), s.TextColor(mutedColor))
+							ui.Text(FormatChatTime(message.CreatedAt)).
+								Style(s.FontSize(9), s.TextColor(mutedColor))
+						})
+					ui.Text(chatMessageLabelText(message)).
+						Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+					if fileRemoved {
+						ui.Text("文件已移除").
+							Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+					}
+					if showProgress {
+						ui.Row().
+							Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+							Children(func() {
+								ui.Box().
+									Style(s.Width(260), s.Height(6), s.Radius(3), s.Background(progressTrackBg)).
+									Children(func() {
+										ui.Box().
+											Style(s.Width(2.6*float32(percent)), s.Height(6), s.Radius(3), s.Background(progressBarBg))
+									})
+								ui.Text(strconv.Itoa(percent)+"%").
+									Style(s.FontSize(9), s.TextColor(mutedColor))
+							})
+					}
+					ui.Row().
+						Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+						Children(func() {
+							if message.Transfer != nil && hasTelemetry && !fileRemoved {
+								ui.Text(formatFileSize(message.Transfer.BytesTransferred)+" / "+formatFileSize(message.Transfer.FileSize)).
+									Style(s.FontSize(9), s.TextColor(mutedColor))
+							}
+							if message.Transfer != nil && message.Transfer.RateBytesPerSec > 0 {
+								ui.Text("速率 "+formatRate(message.Transfer.RateBytesPerSec)).
+									Style(s.FontSize(9), s.TextColor(mutedColor))
+							}
+							if message.Transfer != nil {
+								if eta := formatEta(message.Transfer.EtaSeconds, state); eta != "" {
+									ui.Text(eta).Style(s.FontSize(9), s.TextColor(mutedColor))
+								}
+							}
+							ui.Text(transferStateLabel(state)).
+								Style(s.FontSize(9), s.TextColor(func() s.Color {
+									if state == "failed" {
+										return s.RGB(180, 35, 24)
+									}
+									return mutedColor
+								}))
+						})
+				})
+		})
+}
+
+// chatMessageLabelText 文件卡片标题：空正文回退「[文件]」。
+func chatMessageLabelText(message ChatMessage) string {
+	if strings.TrimSpace(message.Body) == "" {
+		return "[文件]"
+	}
+	return message.Body
 }
 
 func chatBubbleRow(message ChatMessage) {

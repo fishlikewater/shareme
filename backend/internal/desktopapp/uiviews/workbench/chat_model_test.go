@@ -101,3 +101,180 @@ func TestFormatChatTimeAndState(t *testing.T) {
 		t.Fatalf("text label = %q", got)
 	}
 }
+
+func TestFileDirectionAndStateLabels(t *testing.T) {
+	if got := fileDirectionLabel("incoming"); got != "接收" {
+		t.Fatalf("incoming label = %q", got)
+	}
+	if got := fileDirectionLabel("outgoing"); got != "发送" {
+		t.Fatalf("outgoing label = %q", got)
+	}
+	if got := fileDirectionLabel(""); got != "文件" {
+		t.Fatalf("unknown direction label = %q", got)
+	}
+
+	cases := map[string]string{
+		"preparing":             "准备极速传输",
+		"fallback_pending":      "准备回退普通传输",
+		"fallback_transferring": "已回退普通传输",
+		"receiving":             "接收中",
+		"received":              "已接收",
+		"done":                  "已完成",
+		"sending":               "传输中",
+		"sent":                  "已发送",
+		"failed":                "传输失败",
+		"unknown_state":         "unknown_state",
+	}
+	for state, want := range cases {
+		if got := transferStateLabel(state); got != want {
+			t.Fatalf("transferStateLabel(%q) = %q, want %q", state, got, want)
+		}
+	}
+}
+
+func TestInferTransferStateFallbacks(t *testing.T) {
+	transfer := &appruntime.TransferSnapshot{State: "sending"}
+	if got := inferTransferState(ChatMessage{Kind: "file", Status: "sent", Transfer: transfer}); got != "sending" {
+		t.Fatalf("transfer state must win, got %q", got)
+	}
+	if got := inferTransferState(ChatMessage{Kind: "file", Direction: "incoming", Status: "sent"}); got != "received" {
+		t.Fatalf("incoming sent file must map to received, got %q", got)
+	}
+	if got := inferTransferState(ChatMessage{Kind: "file", Direction: "outgoing", Status: "sent"}); got != "sent" {
+		t.Fatalf("outgoing sent file keeps sent, got %q", got)
+	}
+	if got := inferTransferState(ChatMessage{Kind: "text", Status: "sent"}); got != "sent" {
+		t.Fatalf("text message keeps status, got %q", got)
+	}
+}
+
+func TestHasTransferTelemetry(t *testing.T) {
+	if hasTransferTelemetry(nil, "sending") {
+		t.Fatalf("nil transfer must have no telemetry")
+	}
+	empty := &appruntime.TransferSnapshot{State: "sending"}
+	if hasTransferTelemetry(empty, "sending") {
+		t.Fatalf("in-flight transfer without data must not fake telemetry")
+	}
+	withBytes := &appruntime.TransferSnapshot{State: "sending", BytesTransferred: 1}
+	if !hasTransferTelemetry(withBytes, "sending") {
+		t.Fatalf("in-flight transfer with bytes must have telemetry")
+	}
+	for _, state := range []string{"done", "received", "sent", "failed", "fallback_pending", "fallback_transferring"} {
+		if !hasTransferTelemetry(&appruntime.TransferSnapshot{State: state}, state) {
+			t.Fatalf("terminal state %q must have telemetry without data", state)
+		}
+	}
+	if hasTransferTelemetry(&appruntime.TransferSnapshot{State: "preparing"}, "preparing") {
+		t.Fatalf("preparing without data must not have telemetry")
+	}
+}
+
+func TestFilePercentComputation(t *testing.T) {
+	etaIgnored := &appruntime.TransferSnapshot{FileSize: 1000, BytesTransferred: 500}
+	if got := fileRawPercent(etaIgnored); got != 50 {
+		t.Fatalf("fallback percent = %v, want 50", got)
+	}
+	preferProgress := &appruntime.TransferSnapshot{FileSize: 1000, BytesTransferred: 500, ProgressPercent: 42.4}
+	if got := fileRawPercent(preferProgress); got != 42.4 {
+		t.Fatalf("progress percent must win, got %v", got)
+	}
+	over := &appruntime.TransferSnapshot{ProgressPercent: 130}
+	if got := fileRawPercent(over); got != 100 {
+		t.Fatalf("percent clamp = %v, want 100", got)
+	}
+	negative := &appruntime.TransferSnapshot{ProgressPercent: -5}
+	if got := fileRawPercent(negative); got != 0 {
+		t.Fatalf("percent floor = %v, want 0", got)
+	}
+	zeroSize := &appruntime.TransferSnapshot{BytesTransferred: 10, FileSize: 0}
+	if got := displayPercent(fileRawPercent(zeroSize), "sending"); got != 0 {
+		t.Fatalf("zero size percent = %v, want 0 (no NaN)", got)
+	}
+	if got := displayPercent(99.6, "sending"); got != 99 {
+		t.Fatalf("in-flight display caps at 99, got %d", got)
+	}
+	if got := displayPercent(100, "done"); got != 100 {
+		t.Fatalf("done must display 100, got %d", got)
+	}
+	if got := displayPercent(49.5, "sending"); got != 50 {
+		t.Fatalf("rounding = %d, want 50", got)
+	}
+}
+
+func TestFormatFileSizeRateAndEta(t *testing.T) {
+	sizeCases := map[int64]string{
+		0:          "0 B",
+		512:        "512 B",
+		1024:       "1 KB",
+		1536:       "2 KB",
+		1048576:    "1 MB",
+		1572864:    "2 MB",
+		1073741824: "1 GB",
+		1610612736: "1.5 GB",
+	}
+	for size, want := range sizeCases {
+		if got := formatFileSize(size); got != want {
+			t.Fatalf("formatFileSize(%d) = %q, want %q", size, got, want)
+		}
+	}
+
+	rateCases := map[float64]string{
+		500:     "500 B/s",
+		500.5:   "500.5 B/s",
+		0.4:     "0.4 B/s",
+		2048:    "2 KB/s",
+		1572864: "2 MB/s",
+	}
+	for rate, want := range rateCases {
+		if got := formatRate(rate); got != want {
+			t.Fatalf("formatRate(%v) = %q, want %q", rate, got, want)
+		}
+	}
+
+	seconds := func(v int64) *int64 { return &v }
+	if got := formatEta(nil, "sending"); got != "" {
+		t.Fatalf("nil eta = %q, want empty", got)
+	}
+	zero := int64(0)
+	if got := formatEta(&zero, "sending"); got != "" {
+		t.Fatalf("zero eta = %q, want empty", got)
+	}
+	for _, state := range []string{"done", "failed", "received", "sent", "fallback_pending", "fallback_transferring"} {
+		if got := formatEta(seconds(30), state); got != "" {
+			t.Fatalf("terminal state %q must hide eta, got %q", state, got)
+		}
+	}
+	etaCases := map[int64]string{
+		5:   "预计 5 秒",
+		90:  "预计 1 分 30 秒",
+		120: "预计 2 分钟",
+	}
+	for value, want := range etaCases {
+		if got := formatEta(seconds(value), "sending"); got != want {
+			t.Fatalf("formatEta(%d) = %q, want %q", value, got, want)
+		}
+	}
+}
+
+func TestBuildChatMessagesAttachesTransfers(t *testing.T) {
+	sn := appruntime.BootstrapSnapshot{
+		Messages: []appruntime.MessageSnapshot{
+			{MessageID: "f1", ConversationID: "c1", Kind: "file", Direction: "outgoing", Body: "a.bin", Status: "sent"},
+			{MessageID: "f2", ConversationID: "c1", Kind: "file", Direction: "incoming", Body: "b.bin", Status: "sent"},
+		},
+		Transfers: []appruntime.TransferSnapshot{
+			{TransferID: "t1", MessageID: "f1", State: "done", FileSize: 10, BytesTransferred: 10},
+		},
+	}
+	messages := BuildChatMessages(sn, "c1", nil)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %d", len(messages))
+	}
+	if messages[0].Transfer == nil || messages[0].Transfer.TransferID != "t1" {
+		t.Fatalf("f1 transfer not attached: %+v", messages[0].Transfer)
+	}
+	if messages[1].Transfer != nil {
+		t.Fatalf("f2 must have no transfer")
+	}
+}

@@ -14,8 +14,8 @@ func TestWorkbenchDefaultsToSessions(t *testing.T) {
 	if !tester.HasText("会话工作区") {
 		t.Fatalf("default main pane missing, texts=%q", tester.Texts())
 	}
-	if !tester.HasText("会话列表（3.2 迁移）") {
-		t.Fatalf("default sidebar placeholder missing, texts=%q", tester.Texts())
+	if !tester.HasText("共 1 个会话") {
+		t.Fatalf("default sessions panel header missing, texts=%q", tester.Texts())
 	}
 }
 
@@ -57,7 +57,7 @@ func TestWorkbenchSidebarCollapseHidesContent(t *testing.T) {
 		t.Fatalf("click collapse: %v", err)
 	}
 	tester.Frame()
-	if tester.HasText("会话列表（3.2 迁移）") {
+	if tester.HasText("共 1 个会话") {
 		t.Fatalf("sidebar content still visible when collapsed, texts=%q", tester.Texts())
 	}
 	if len(toggles) != 1 || !toggles[0] {
@@ -68,7 +68,7 @@ func TestWorkbenchSidebarCollapseHidesContent(t *testing.T) {
 		t.Fatalf("click expand: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("会话列表（3.2 迁移）") {
+	if !tester.HasText("共 1 个会话") {
 		t.Fatalf("sidebar content not restored, texts=%q", tester.Texts())
 	}
 	if len(toggles) != 2 || toggles[1] {
@@ -83,7 +83,7 @@ func TestWorkbenchStartsCollapsedFromPreference(t *testing.T) {
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
 
-	if tester.HasText("会话列表（3.2 迁移）") {
+	if tester.HasText("共 1 个会话") {
 		t.Fatalf("sidebar shown despite collapsed preference, texts=%q", tester.Texts())
 	}
 	if !tester.HasText("»") {

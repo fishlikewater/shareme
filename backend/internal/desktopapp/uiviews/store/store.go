@@ -21,6 +21,7 @@ type Store struct {
 	pending    []api.Event
 	recent     []api.Event
 	updateNote string
+	syncError  string
 	version    *ui.Signal[int]
 	invalidate func()
 }
@@ -30,6 +31,9 @@ const pendingLimit = 256
 var defaultStore = &Store{version: ui.NewSignal(0)}
 
 func Default() *Store { return defaultStore }
+
+// New 返回独立的 Store 实例（测试与多窗口隔离用）。
+func New() *Store { return &Store{version: ui.NewSignal(0)} }
 
 // Dispatch 由桌面壳的 emitter 调用，可能来自任意 goroutine。
 func Dispatch(ev api.Event) { defaultStore.Apply(ev) }
@@ -306,6 +310,58 @@ func (s *Store) Since(events []api.Event) {
 	for _, ev := range events {
 		s.Apply(ev)
 	}
+}
+
+// Refresh 应用周期重载的 bootstrap 快照：seq 落后于当前进度时丢弃，
+// 避免过期快照回滚已应用的实时事件；否则整体替换。
+func (s *Store) Refresh(snapshot appruntime.BootstrapSnapshot, seq int64) {
+	s.mu.Lock()
+	if s.ready && seq < s.seq {
+		s.mu.Unlock()
+		return
+	}
+	s.snapshot = snapshot
+	if seq > s.seq {
+		s.seq = seq
+	}
+	s.ready = true
+	s.mu.Unlock()
+	s.bump()
+}
+
+// Ready 报告 bootstrap 快照是否已就绪（初始化成功前事件只在缓冲中）。
+func (s *Store) Ready() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ready
+}
+
+// UpsertConversation 覆盖单个会话快照（如标记已读响应），不做 seq 门槛。
+func (s *Store) UpsertConversation(c appruntime.ConversationSnapshot) {
+	if c.ConversationID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot = upsertConversation(s.snapshot, c)
+	s.mu.Unlock()
+	s.bump()
+}
+
+// SetSyncError 记录/清空静默刷新错误提示。
+func (s *Store) SetSyncError(msg string) {
+	s.mu.Lock()
+	changed := s.syncError != msg
+	s.syncError = msg
+	s.mu.Unlock()
+	if changed {
+		s.bump()
+	}
+}
+
+func (s *Store) SyncError() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.syncError
 }
 
 func (s *Store) Snapshot() appruntime.BootstrapSnapshot {

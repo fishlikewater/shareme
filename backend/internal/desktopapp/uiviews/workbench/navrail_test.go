@@ -17,9 +17,11 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	st := store.Default()
 	st.Init(sn, 0)
 	st.SetInvalidate(func() { st.Version().Update(func(v int) int { return v + 1 }) })
+	st.SetSyncError("")
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)
+	SetSelectedConversationID("")
 	return st
 }
 
@@ -27,7 +29,12 @@ func snapshotWithUnread(unread int) appruntime.BootstrapSnapshot {
 	return appruntime.BootstrapSnapshot{
 		LocalDeviceName: "小鱼的工作站",
 		Health:          map[string]any{"status": "ok"},
-		Conversations:   []appruntime.ConversationSnapshot{{ConversationID: "c1", UnreadCount: unread}},
+		Peers: []appruntime.PeerSnapshot{
+			{DeviceID: "d1", DeviceName: "小鱼的工作站", Trusted: true, Reachable: true, Online: true},
+		},
+		Conversations: []appruntime.ConversationSnapshot{
+			{ConversationID: "c1", PeerDeviceID: "d1", PeerDeviceName: "小鱼的工作站", UnreadCount: unread},
+		},
 	}
 }
 

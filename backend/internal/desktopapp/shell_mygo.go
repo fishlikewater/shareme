@@ -27,6 +27,8 @@ type mygoShell struct {
 	win        *mygo.Window
 	ball       *floatballWindow
 	tray       *mygo.Tray
+	syncMgr    *workbenchSync
+	markRead   *markReadTracker
 	quitting   atomic.Bool
 }
 
@@ -38,7 +40,13 @@ func (s *mygoShell) setup() {
 	dataDir := s.desktopApp.Config().DataDir
 	workbench.SetSidebarCollapsed(initialWorkbenchCollapsed(dataDir))
 	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile))
-	workbench.SetHooks(workbench.Hooks{OnSidebarToggled: saver.Save})
+	s.markRead = newMarkReadTracker()
+	workbench.SetHooks(workbench.Hooks{
+		OnSidebarToggled: saver.Save,
+		OnSelectConversation: func(conversationID string) {
+			selectConversation(store.Default(), s.markRead, s.desktopApp.MarkConversationRead, conversationID)
+		},
+	})
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     "shareme",
@@ -88,15 +96,8 @@ func (s *mygoShell) setup() {
 	} else {
 		s.tray = tray
 	}
-	go func() {
-		boot, err := s.desktopApp.Bootstrap()
-		if err != nil {
-			log.Printf("bootstrap: %v", err)
-			store.Default().SetUpdateStatus("bootstrap 失败：" + err.Error())
-			return
-		}
-		store.Default().Init(boot.BootstrapSnapshot, boot.EventSeq)
-	}()
+	s.syncMgr = newWorkbenchSync(s.desktopApp.Bootstrap, store.Default(), workbenchSyncInterval)
+	s.syncMgr.Start()
 }
 
 func (s *mygoShell) showMainWindow() {
@@ -116,6 +117,9 @@ func (s *mygoShell) toggleMainWindow() {
 func (s *mygoShell) quit() {
 	if s.quitting.Swap(true) {
 		return
+	}
+	if s.syncMgr != nil {
+		s.syncMgr.Stop()
 	}
 	if s.ball != nil {
 		s.ball.stopTimers()

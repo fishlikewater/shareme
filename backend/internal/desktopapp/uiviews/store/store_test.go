@@ -209,3 +209,63 @@ func TestChainDropsStaleResults(t *testing.T) {
 		t.Fatalf("applied=%v, want only [second]", applied)
 	}
 }
+
+func TestRefreshDropsStaleSnapshotAndAppliesNewer(t *testing.T) {
+	s := newTestStore(1)
+	s.Apply(ev(2, "message.upserted", appruntime.MessageSnapshot{
+		MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1", Direction: "incoming",
+	}))
+
+	stale := appruntime.BootstrapSnapshot{LocalDeviceName: "stale"}
+	s.Refresh(stale, 1)
+	sn := s.Snapshot()
+	if sn.LocalDeviceName != "" || len(sn.Messages) != 1 {
+		t.Fatalf("stale refresh must not roll back realtime events: %+v", sn)
+	}
+	if got := s.CurrentSeq(); got != 2 {
+		t.Fatalf("seq=%d, want 2", got)
+	}
+
+	equal := appruntime.BootstrapSnapshot{LocalDeviceName: "equal"}
+	s.Refresh(equal, 2)
+	if got := s.Snapshot().LocalDeviceName; got != "equal" {
+		t.Fatalf("equal-seq refresh must apply, got %q", got)
+	}
+
+	newer := appruntime.BootstrapSnapshot{LocalDeviceName: "newer"}
+	s.Refresh(newer, 4)
+	if got := s.Snapshot().LocalDeviceName; got != "newer" || s.CurrentSeq() != 4 {
+		t.Fatalf("newer refresh must apply: name=%q seq=%d", got, s.CurrentSeq())
+	}
+}
+
+func TestUpsertConversationBypassesSeqGate(t *testing.T) {
+	s := newTestStore(5)
+	s.Init(appruntime.BootstrapSnapshot{Conversations: []appruntime.ConversationSnapshot{
+		{ConversationID: "c1", PeerDeviceID: "d1", UnreadCount: 2},
+	}}, 5)
+
+	s.UpsertConversation(appruntime.ConversationSnapshot{ConversationID: "c1", PeerDeviceID: "d1", UnreadCount: 0})
+	sn := s.Snapshot()
+	if sn.Conversations[0].UnreadCount != 0 {
+		t.Fatalf("upsert must overwrite conversation: %+v", sn.Conversations[0])
+	}
+	if got := s.CurrentSeq(); got != 5 {
+		t.Fatalf("upsert must not move seq: %d", got)
+	}
+}
+
+func TestSyncErrorSetAndClear(t *testing.T) {
+	s := newTestStore(0)
+	if got := s.SyncError(); got != "" {
+		t.Fatalf("initial sync error = %q, want empty", got)
+	}
+	s.SetSyncError("无法连接本机服务")
+	if got := s.SyncError(); got != "无法连接本机服务" {
+		t.Fatalf("sync error = %q", got)
+	}
+	s.SetSyncError("")
+	if got := s.SyncError(); got != "" {
+		t.Fatalf("sync error must clear, got %q", got)
+	}
+}

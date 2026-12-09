@@ -2,9 +2,11 @@ package workbench
 
 import "github.com/egoist/mygo/ui"
 
-// Hooks 由 mygo 壳注入：侧栏折叠状态变化时持久化（保存失败由壳记录）。
+// Hooks 由 mygo 壳注入：侧栏折叠状态变化时持久化（保存失败由壳记录）；
+// 选中会话时由壳异步标记已读。
 type Hooks struct {
-	OnSidebarToggled func(collapsed bool)
+	OnSidebarToggled     func(collapsed bool)
+	OnSelectConversation func(conversationID string)
 }
 
 var viewHooks Hooks

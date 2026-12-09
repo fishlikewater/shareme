@@ -3,6 +3,8 @@ package workbench
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
 var mainLabels = map[WorkbenchView]string{
@@ -13,7 +15,6 @@ var mainLabels = map[WorkbenchView]string{
 }
 
 var sidebarPlaceholders = map[WorkbenchView]string{
-	ViewSessions: "会话列表（3.2 迁移）",
 	ViewDevices:  "设备列表（3.4 迁移）",
 	ViewAdd:      "发现与配对（3.4 迁移）",
 	ViewSettings: "设置入口（3.5 迁移）",
@@ -51,16 +52,20 @@ func sidebarSlot() {
 			s.Background(railBg),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				if collapsedNow() {
-					return ""
-				}
-				return sidebarPlaceholders[activeView.Get()]
-			}).Style(
-				s.Padding(16),
-				s.FontSize(12),
-				s.TextColor(secondaryColor),
-			)
+			ui.Show(func() bool {
+				return !collapsedNow() && activeView.Get() == ViewSessions
+			}, sessionsPanel, func() {
+				ui.Text(func() string {
+					if collapsedNow() {
+						return ""
+					}
+					return sidebarPlaceholders[activeView.Get()]
+				}).Style(
+					s.Padding(16),
+					s.FontSize(12),
+					s.TextColor(secondaryColor),
+				)
+			})
 		})
 }
 
@@ -77,7 +82,15 @@ func mainPane() {
 			ui.Text(func() string {
 				return mainLabels[activeView.Get()]
 			}).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
-			ui.Text("面板待迁移（Phase 3.2–3.5）").
-				Style(s.FontSize(12), s.TextColor(secondaryColor))
+			ui.Text(func() string {
+				st := store.Default()
+				st.Version().Get()
+				if activeView.Get() == ViewSessions {
+					if label := selectedSessionLabel(st.Snapshot()); label != "" {
+						return "已选择会话：" + label
+					}
+				}
+				return "面板待迁移（Phase 3.2–3.5）"
+			}).Style(s.FontSize(12), s.TextColor(secondaryColor))
 		})
 }

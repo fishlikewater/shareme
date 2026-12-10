@@ -39,8 +39,11 @@ func TestWorkbenchEntrySwitchChangesMainPane(t *testing.T) {
 		t.Fatalf("click 设置: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("设置工作区") {
+	if !tester.HasText("常规设置") || !tester.HasText("软件更新") {
 		t.Fatalf("main pane not switched to settings, texts=%q", tester.Texts())
+	}
+	if !tester.HasText("本机设备") {
+		t.Fatalf("settings sidebar missing, texts=%q", tester.Texts())
 	}
 }
 

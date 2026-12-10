@@ -419,6 +419,17 @@ func (s *Store) RemovePeer(deviceID string) {
 	s.bump()
 }
 
+// SetLocalDeviceName 覆盖快照本机名（保存设置成功后同步导航与设置侧栏）。
+func (s *Store) SetLocalDeviceName(name string) {
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot.LocalDeviceName = name
+	s.mu.Unlock()
+	s.bump()
+}
+
 // UnreadBoundary 是选中未读会话时的「以下为新消息」分界（lastReadAt）。
 // 与会话窗口分离：历史加载替换窗口不影响分界，标记已读成功后清除。
 type UnreadBoundary struct {

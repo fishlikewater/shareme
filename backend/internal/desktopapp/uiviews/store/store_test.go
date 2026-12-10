@@ -441,3 +441,16 @@ func TestChatWindowHighlightMessageIDRoundTrip(t *testing.T) {
 		t.Fatalf("HighlightMessageID = %q, want cleared", got)
 	}
 }
+
+func TestSetLocalDeviceNameUpdatesSnapshot(t *testing.T) {
+	s := newTestStore(1)
+	s.Init(appruntime.BootstrapSnapshot{LocalDeviceName: "旧名字"}, 1)
+	s.SetLocalDeviceName("新名字")
+	if got := s.Snapshot().LocalDeviceName; got != "新名字" {
+		t.Fatalf("LocalDeviceName = %q, want 新名字", got)
+	}
+	s.SetLocalDeviceName("")
+	if got := s.Snapshot().LocalDeviceName; got != "新名字" {
+		t.Fatalf("empty name must be ignored, got %q", got)
+	}
+}

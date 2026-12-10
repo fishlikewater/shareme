@@ -14,10 +14,6 @@ var mainLabels = map[WorkbenchView]string{
 	ViewSettings: "设置工作区",
 }
 
-var sidebarPlaceholders = map[WorkbenchView]string{
-	ViewSettings: "设置入口（3.5 迁移）",
-}
-
 var (
 	bgColor        = s.RGB(245, 245, 245)
 	textColor      = s.RGB(31, 35, 41)
@@ -60,13 +56,9 @@ func sidebarSlot() {
 						ui.Show(func() bool {
 							return activeView.Get() == ViewAdd
 						}, addPanel, func() {
-							ui.Text(func() string {
-								return sidebarPlaceholders[activeView.Get()]
-							}).Style(
-								s.Padding(16),
-								s.FontSize(12),
-								s.TextColor(secondaryColor),
-							)
+							ui.Show(func() bool {
+								return activeView.Get() == ViewSettings
+							}, func() { settingsSidebarPanel(store.Default()) })
 						})
 					})
 				})
@@ -87,11 +79,16 @@ func mainPane() {
 				}, deviceWorkspace, func() {
 					ui.Show(func() bool {
 						return activeView.Get() == ViewAdd
-					}, pairingWorkspace, legacyMainPane)
+					}, pairingWorkspace, func() {
+						ui.Show(func() bool {
+							return activeView.Get() == ViewSettings
+						}, func() { settingsPanel(st) }, legacyMainPane)
+					})
 				})
 			})
 			peerRenameDialog(st)
 			deletePeerDialog(st)
+			applyInstallDialog()
 		})
 }
 

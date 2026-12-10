@@ -30,6 +30,13 @@ type Hooks struct {
 	OnSetPeerPinned             func(deviceID string, pinned bool)
 	OnDeletePeer                func(deviceID string)
 	OnCreateConversationForPeer func(peerDeviceID string)
+
+	OnSaveSettings    func(settings appruntime.SettingsSnapshot)
+	OnCheckUpdate     func()
+	OnDownloadUpdate  func()
+	OnCancelUpdate    func()
+	OnApplyUpdate     func()
+	OnOpenReleasePage func()
 }
 
 var viewHooks Hooks

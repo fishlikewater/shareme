@@ -192,6 +192,90 @@ func (s *mygoShell) setup() {
 				})
 			}()
 		},
+		OnSaveSettings: func(settings appruntime.SettingsSnapshot) {
+			go func() {
+				updated, err := s.desktopApp.UpdateSettings(settings)
+				if err != nil {
+					log.Printf("update settings: %v", err)
+				}
+				s.win.Update(func() {
+					workbench.NotifySaveSettingsResult(updated, err)
+				})
+			}()
+		},
+		OnCheckUpdate: func() {
+			go func() {
+				status, err := s.desktopApp.CheckForUpdate()
+				showStatus, commandError := true, ""
+				if err != nil {
+					log.Printf("check update: %v", err)
+					status, showStatus, commandError = resolveCheckUpdateFailure(err, s.desktopApp.GetUpdateStatus)
+				}
+				s.win.Update(func() {
+					if commandError != "" {
+						workbench.NotifyUpdateCommandError(commandError)
+						return
+					}
+					if showStatus {
+						workbench.NotifyUpdateStatus(status)
+					}
+				})
+			}()
+		},
+		OnDownloadUpdate: func() {
+			go func() {
+				done := make(chan struct{})
+				go s.pollUpdateStatus(done)
+				status, err := s.desktopApp.DownloadUpdate()
+				close(done)
+				if err != nil {
+					log.Printf("download update: %v", err)
+				}
+				s.win.Update(func() {
+					dispatchDownloadOutcome(status, err, workbench.NotifyUpdateStatus, workbench.NotifyUpdateCommandError)
+				})
+			}()
+		},
+		OnCancelUpdate: func() {
+			go func() {
+				if !s.desktopApp.CancelUpdate() {
+					log.Printf("cancel update: nothing to cancel")
+				}
+				status, err := s.desktopApp.GetUpdateStatus()
+				if err != nil {
+					log.Printf("refresh update status: %v", err)
+					return
+				}
+				s.win.Update(func() {
+					workbench.NotifyUpdateStatus(status)
+				})
+			}()
+		},
+		OnApplyUpdate: func() {
+			go func() {
+				err := s.desktopApp.ApplyUpdate()
+				if err != nil {
+					log.Printf("apply update: %v", err)
+					s.win.Update(func() {
+						workbench.NotifyApplyUpdateResult(err)
+					})
+					return
+				}
+				s.win.Update(func() {
+					workbench.NotifyApplyUpdateResult(nil)
+				})
+			}()
+		},
+		OnOpenReleasePage: func() {
+			go func() {
+				if err := s.desktopApp.OpenReleasePage(); err != nil {
+					log.Printf("open release page: %v", err)
+					s.win.Update(func() {
+						workbench.NotifyUpdateCommandError(err.Error())
+					})
+				}
+			}()
+		},
 	})
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{
@@ -244,6 +328,93 @@ func (s *mygoShell) setup() {
 	}
 	s.syncMgr = newWorkbenchSync(s.desktopApp.Bootstrap, store.Default(), workbenchSyncInterval)
 	s.syncMgr.Start()
+	workbench.BeginSettingsLoad()
+	go s.loadInitialSettings()
+}
+
+// loadInitialSettings 首帧并行加载本机设置、版本与更新状态；
+// 任一失败仅记录日志（设置页按未加载态呈现）。
+func (s *mygoShell) loadInitialSettings() {
+	settings, settingsErr := s.desktopApp.GetSettings()
+	appInfo, appInfoErr := s.desktopApp.GetAppInfo()
+	status, statusErr := s.desktopApp.GetUpdateStatus()
+	if settingsErr != nil {
+		log.Printf("load settings: %v", settingsErr)
+	}
+	if appInfoErr != nil {
+		log.Printf("load app info: %v", appInfoErr)
+	}
+	if statusErr != nil {
+		log.Printf("load update status: %v", statusErr)
+	}
+	s.win.Update(func() {
+		workbench.NotifySettingsLoaded(settings, settingsErr)
+		if appInfoErr == nil {
+			workbench.NotifyAppInfo(appInfo.Version)
+		}
+		if statusErr == nil {
+			workbench.NotifyUpdateStatus(status)
+		}
+	})
+}
+
+// downloadUpdateOutcome 把下载命令结果映射为面板动作：带 phase 的结果
+// （取消→available、失败→error+详情、成功→ready）只呈现状态；无 phase
+// 的系统异常才回退命令错误行（对齐 v3：刷新成功时从不写 commandError）。
+func downloadUpdateOutcome(status updater.Status, err error) (updater.Status, bool, string) {
+	if status.Phase != "" {
+		return status, true, ""
+	}
+	if err != nil {
+		return updater.Status{}, false, err.Error()
+	}
+	return updater.Status{}, false, ""
+}
+
+// resolveCheckUpdateFailure 在检查失败时优先刷新状态（v3 语义：刷新成功
+// 展示状态、不写命令错误）；刷新也失败才回退命令错误行。
+func resolveCheckUpdateFailure(err error, refresh func() (updater.Status, error)) (updater.Status, bool, string) {
+	if refreshed, refreshErr := refresh(); refreshErr == nil {
+		return refreshed, true, ""
+	}
+	if err != nil {
+		return updater.Status{}, false, err.Error()
+	}
+	return updater.Status{}, false, ""
+}
+
+// dispatchDownloadOutcome 把下载结果分发给回调：取消/失败只推状态
+// （阶段与详情由状态承载），无状态系统异常才推命令错误行。分发逻辑
+// 独立于 workbench 全局 Notify，便于注入回调单测接线层。
+func dispatchDownloadOutcome(status updater.Status, err error, onStatus func(updater.Status), onCommandError func(string)) {
+	status, showStatus, commandError := downloadUpdateOutcome(status, err)
+	if commandError != "" {
+		onCommandError(commandError)
+	}
+	if showStatus {
+		onStatus(status)
+	}
+}
+
+// pollUpdateStatus 在下载期间每 500ms 刷新一次更新状态（对齐 v3 轮询），
+// done 关闭后退出。
+func (s *mygoShell) pollUpdateStatus(done <-chan struct{}) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			status, err := s.desktopApp.GetUpdateStatus()
+			if err != nil {
+				continue
+			}
+			s.win.Update(func() {
+				workbench.NotifyUpdateStatus(status)
+			})
+		}
+	}
 }
 
 func (s *mygoShell) showMainWindow() {
@@ -275,6 +446,9 @@ func (s *mygoShell) quit() {
 
 func (s *mygoShell) applyUpdateStatus(status updater.Status) {
 	store.Default().SetUpdateStatus(updateStatusSummary(status))
+	s.win.Update(func() {
+		workbench.NotifyUpdateStatus(status)
+	})
 }
 
 func (s *mygoShell) notifyUpdateAvailable(status updater.Status) {

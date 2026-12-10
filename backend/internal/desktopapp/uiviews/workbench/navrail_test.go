@@ -28,6 +28,7 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	chatCommandError.Set("")
 	resetChatAssistState()
 	resetDeviceAssistState()
+	resetSettingsAssistState()
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)

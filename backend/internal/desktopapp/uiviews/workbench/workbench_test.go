@@ -28,7 +28,7 @@ func TestWorkbenchEntrySwitchChangesMainPane(t *testing.T) {
 		t.Fatalf("click 设备: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("设备工作区") {
+	if !tester.HasText("已配对设备") || !tester.HasText("已配对 1 台") {
 		t.Fatalf("main pane not switched to devices, texts=%q", tester.Texts())
 	}
 	if tester.HasText("会话工作区") {

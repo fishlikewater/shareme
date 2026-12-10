@@ -20,6 +20,16 @@ type Hooks struct {
 	OnJumpLatest         func()
 	OnDeleteMessages     func(conversationID string, messageIDs []string)
 	OnRenameConversation func(conversationID, name string)
+
+	OnStartPairing              func(peerDeviceID string)
+	OnConfirmPairing            func(pairingID string)
+	OnAcceptPairing             func(pairingID string)
+	OnRejectPairing             func(pairingID string)
+	OnAddPeerByAddress          func(address string)
+	OnSetPeerRemark             func(deviceID, remarkName string)
+	OnSetPeerPinned             func(deviceID string, pinned bool)
+	OnDeletePeer                func(deviceID string)
+	OnCreateConversationForPeer func(peerDeviceID string)
 }
 
 var viewHooks Hooks

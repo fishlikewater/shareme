@@ -408,10 +408,78 @@ func TestDesktopAppManagementBindingsRejectAfterStartupError(t *testing.T) {
 	if _, err := app.RemoveMessages("conv-1", []string{"msg-1"}); !errors.Is(err, startupErr) {
 		t.Fatalf("expected RemoveMessages() startup error, got %v", err)
 	}
+	if _, err := app.AcceptPairing("pair-1"); !errors.Is(err, startupErr) {
+		t.Fatalf("expected AcceptPairing() startup error, got %v", err)
+	}
+	if _, err := app.RejectPairing("pair-1"); !errors.Is(err, startupErr) {
+		t.Fatalf("expected RejectPairing() startup error, got %v", err)
+	}
+	if _, err := app.AddPeerByAddress("192.168.1.30:19090"); !errors.Is(err, startupErr) {
+		t.Fatalf("expected AddPeerByAddress() startup error, got %v", err)
+	}
 	if _, err := app.GetSettings(); !errors.Is(err, startupErr) {
 		t.Fatalf("expected GetSettings() startup error, got %v", err)
 	}
 	if _, err := app.UpdateSettings(appruntime.SettingsSnapshot{DeviceName: "新名字"}); !errors.Is(err, startupErr) {
 		t.Fatalf("expected UpdateSettings() startup error, got %v", err)
+	}
+}
+
+type desktopBridgeRecordingStub struct {
+	desktopBridgeRuntimeStub
+	gotAddress string
+	gotPairing string
+	peer       appruntime.PeerSnapshot
+	pairing    appruntime.PairingSnapshot
+	err        error
+}
+
+func (s *desktopBridgeRecordingStub) AddPeerByAddress(_ context.Context, address string) (appruntime.PeerSnapshot, error) {
+	s.gotAddress = address
+	return s.peer, s.err
+}
+
+func (s *desktopBridgeRecordingStub) AcceptPairing(_ context.Context, pairingID string) (appruntime.PairingSnapshot, error) {
+	s.gotPairing = pairingID
+	return s.pairing, s.err
+}
+
+func (s *desktopBridgeRecordingStub) RejectPairing(_ context.Context, pairingID string) (appruntime.PairingSnapshot, error) {
+	s.gotPairing = pairingID
+	return s.pairing, s.err
+}
+
+func TestDesktopAppDeviceBindingsPassThrough(t *testing.T) {
+	stub := &desktopBridgeRecordingStub{
+		peer:    appruntime.PeerSnapshot{DeviceID: "peer-9", DeviceName: "手动设备", LastKnownAddr: "192.168.1.30:19090"},
+		pairing: appruntime.PairingSnapshot{PairingID: "pair-1", Status: "pending"},
+	}
+	app := &DesktopApp{
+		bridge: desktop.NewBridge(func() desktop.RuntimeCommands { return stub }, nil),
+	}
+
+	peer, err := app.AddPeerByAddress("192.168.1.30:19090")
+	if err != nil || stub.gotAddress != "192.168.1.30:19090" || peer.DeviceID != "peer-9" {
+		t.Fatalf("AddPeerByAddress pass-through failed: peer=%+v addr=%q err=%v", peer, stub.gotAddress, err)
+	}
+	accepted, err := app.AcceptPairing("pair-1")
+	if err != nil || stub.gotPairing != "pair-1" || accepted.Status != "pending" {
+		t.Fatalf("AcceptPairing pass-through failed: %+v err=%v", accepted, err)
+	}
+	rejected, err := app.RejectPairing("pair-1")
+	if err != nil || rejected.PairingID != "pair-1" {
+		t.Fatalf("RejectPairing pass-through failed: %+v err=%v", rejected, err)
+	}
+
+	commandErr := errors.New("无法连接该地址: timeout")
+	stub.err = commandErr
+	if _, err := app.AddPeerByAddress("10.0.0.1"); !errors.Is(err, commandErr) {
+		t.Fatalf("expected AddPeerByAddress error propagation, got %v", err)
+	}
+	if _, err := app.AcceptPairing("pair-2"); !errors.Is(err, commandErr) {
+		t.Fatalf("expected AcceptPairing error propagation, got %v", err)
+	}
+	if _, err := app.RejectPairing("pair-2"); !errors.Is(err, commandErr) {
+		t.Fatalf("expected RejectPairing error propagation, got %v", err)
 	}
 }

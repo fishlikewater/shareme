@@ -3,6 +3,8 @@ package workbench
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
 var mainLabels = map[WorkbenchView]string{
@@ -13,8 +15,6 @@ var mainLabels = map[WorkbenchView]string{
 }
 
 var sidebarPlaceholders = map[WorkbenchView]string{
-	ViewDevices:  "设备列表（3.4 迁移）",
-	ViewAdd:      "发现与配对（3.4 迁移）",
 	ViewSettings: "设置入口（3.5 迁移）",
 }
 
@@ -50,30 +50,48 @@ func sidebarSlot() {
 			s.Background(railBg),
 		).
 		Children(func() {
-			ui.Show(func() bool {
-				return !collapsedNow() && activeView.Get() == ViewSessions
-			}, sessionsPanel, func() {
-				ui.Text(func() string {
-					if collapsedNow() {
-						return ""
-					}
-					return sidebarPlaceholders[activeView.Get()]
-				}).Style(
-					s.Padding(16),
-					s.FontSize(12),
-					s.TextColor(secondaryColor),
-				)
+			ui.Show(func() bool { return !collapsedNow() }, func() {
+				ui.Show(func() bool {
+					return activeView.Get() == ViewSessions
+				}, sessionsPanel, func() {
+					ui.Show(func() bool {
+						return activeView.Get() == ViewDevices
+					}, devicesPanel, func() {
+						ui.Show(func() bool {
+							return activeView.Get() == ViewAdd
+						}, addPanel, func() {
+							ui.Text(func() string {
+								return sidebarPlaceholders[activeView.Get()]
+							}).Style(
+								s.Padding(16),
+								s.FontSize(12),
+								s.TextColor(secondaryColor),
+							)
+						})
+					})
+				})
 			})
 		})
 }
 
 func mainPane() {
+	st := store.Default()
 	ui.Box().
 		Style(s.Grow(1), s.Height(s.Fill)).
 		Children(func() {
 			ui.Show(func() bool {
 				return activeView.Get() == ViewSessions && selectedConversationID.Get() != ""
-			}, chatPanel, legacyMainPane)
+			}, chatPanel, func() {
+				ui.Show(func() bool {
+					return activeView.Get() == ViewDevices
+				}, deviceWorkspace, func() {
+					ui.Show(func() bool {
+						return activeView.Get() == ViewAdd
+					}, pairingWorkspace, legacyMainPane)
+				})
+			})
+			peerRenameDialog(st)
+			deletePeerDialog(st)
 		})
 }
 

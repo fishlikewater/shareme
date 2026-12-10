@@ -133,6 +133,55 @@ func TestPeerRemovedCascade(t *testing.T) {
 	}
 }
 
+func TestExportedUpsertMethodsMatchEventReduction(t *testing.T) {
+	peer := appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A2", RemarkName: "老板", Pinned: true}
+	pairing := appruntime.PairingSnapshot{PairingID: "p1", PeerDeviceID: "d1", Status: "pending", ShortCode: "123456"}
+
+	viaEvent := newTestStore(1)
+	viaEvent.Apply(ev(2, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A"}))
+	viaEvent.Apply(ev(3, "peer.updated", peer))
+	viaEvent.Apply(ev(4, "pairing.updated", pairing))
+
+	viaMethod := newTestStore(0)
+	viaMethod.UpsertPeer(appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A"})
+	viaMethod.UpsertPeer(peer)
+	viaMethod.UpsertPairing(pairing)
+
+	got, want := viaMethod.Snapshot(), viaEvent.Snapshot()
+	if len(got.Peers) != 1 || got.Peers[0] != want.Peers[0] {
+		t.Fatalf("UpsertPeer mismatch: got %+v want %+v", got.Peers, want.Peers)
+	}
+	if len(got.Pairings) != 1 || got.Pairings[0] != want.Pairings[0] {
+		t.Fatalf("UpsertPairing mismatch: got %+v want %+v", got.Pairings, want.Pairings)
+	}
+
+	// RemovePeer 与 peer.removed 事件同样级联删除会话与消息。
+	for _, s := range []*Store{viaEvent, viaMethod} {
+		s.Apply(ev(s.CurrentSeq()+1, "conversation.updated", appruntime.ConversationSnapshot{ConversationID: "c1", PeerDeviceID: "d1"}))
+		s.Apply(ev(s.CurrentSeq()+1, "message.upserted", appruntime.MessageSnapshot{MessageID: "m1", ConversationID: "c1", PeerDeviceID: "d1"}))
+	}
+	viaEvent.Apply(ev(viaEvent.CurrentSeq()+1, "peer.removed", appruntime.PeerRemovedSnapshot{DeviceID: "d1"}))
+	viaMethod.RemovePeer("d1")
+
+	got, want = viaMethod.Snapshot(), viaEvent.Snapshot()
+	if len(got.Peers) != 0 || len(got.Conversations) != 0 || len(got.Messages) != 0 {
+		t.Fatalf("RemovePeer cascade failed: %+v", got)
+	}
+	if len(want.Peers) != 0 || len(want.Conversations) != 0 || len(want.Messages) != 0 {
+		t.Fatalf("event cascade baseline failed: %+v", want)
+	}
+
+	// 空 ID 直接忽略，不写快照。
+	before := viaMethod.Snapshot()
+	viaMethod.UpsertPeer(appruntime.PeerSnapshot{})
+	viaMethod.UpsertPairing(appruntime.PairingSnapshot{})
+	viaMethod.RemovePeer("")
+	after := viaMethod.Snapshot()
+	if len(after.Peers) != len(before.Peers) || len(after.Pairings) != len(before.Pairings) {
+		t.Fatalf("empty ids must be ignored")
+	}
+}
+
 func TestPeerAndConversationAndHealthUpsert(t *testing.T) {
 	s := newTestStore(0)
 	s.Apply(ev(1, "peer.updated", appruntime.PeerSnapshot{DeviceID: "d1", DeviceName: "A"}))

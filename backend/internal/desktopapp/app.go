@@ -146,6 +146,27 @@ func (a *DesktopApp) ConfirmPairing(pairingID string) (appruntime.PairingSnapsho
 	return a.bridge.ConfirmPairing(a.commandContext(), pairingID)
 }
 
+func (a *DesktopApp) AcceptPairing(pairingID string) (appruntime.PairingSnapshot, error) {
+	if err := a.StartupError(); err != nil {
+		return appruntime.PairingSnapshot{}, err
+	}
+	return a.bridge.AcceptPairing(a.commandContext(), pairingID)
+}
+
+func (a *DesktopApp) RejectPairing(pairingID string) (appruntime.PairingSnapshot, error) {
+	if err := a.StartupError(); err != nil {
+		return appruntime.PairingSnapshot{}, err
+	}
+	return a.bridge.RejectPairing(a.commandContext(), pairingID)
+}
+
+func (a *DesktopApp) AddPeerByAddress(address string) (appruntime.PeerSnapshot, error) {
+	if err := a.StartupError(); err != nil {
+		return appruntime.PeerSnapshot{}, err
+	}
+	return a.bridge.AddPeerByAddress(a.commandContext(), address)
+}
+
 func (a *DesktopApp) CreateConversation(peerDeviceID string, name string) (appruntime.ConversationSnapshot, error) {
 	if err := a.StartupError(); err != nil {
 		return appruntime.ConversationSnapshot{}, err

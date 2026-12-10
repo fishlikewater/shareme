@@ -386,6 +386,39 @@ func (s *Store) UpsertConversation(c appruntime.ConversationSnapshot) {
 	s.bump()
 }
 
+// UpsertPeer 覆盖单个设备快照（如备注/置顶/手动添加响应），不做 seq 门槛。
+func (s *Store) UpsertPeer(p appruntime.PeerSnapshot) {
+	if p.DeviceID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot = upsertPeer(s.snapshot, p)
+	s.mu.Unlock()
+	s.bump()
+}
+
+// UpsertPairing 覆盖单个配对快照（如配对命令响应），不做 seq 门槛。
+func (s *Store) UpsertPairing(p appruntime.PairingSnapshot) {
+	if p.PairingID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot = upsertPairing(s.snapshot, p)
+	s.mu.Unlock()
+	s.bump()
+}
+
+// RemovePeer 移除设备并级联删除其会话与消息（如解除配对成功），不做 seq 门槛。
+func (s *Store) RemovePeer(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot = removePeer(s.snapshot, deviceID)
+	s.mu.Unlock()
+	s.bump()
+}
+
 // UnreadBoundary 是选中未读会话时的「以下为新消息」分界（lastReadAt）。
 // 与会话窗口分离：历史加载替换窗口不影响分界，标记已读成功后清除。
 type UnreadBoundary struct {

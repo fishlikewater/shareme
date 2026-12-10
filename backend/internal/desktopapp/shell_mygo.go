@@ -93,6 +93,105 @@ func (s *mygoShell) setup() {
 		},
 		OnSelectSearchHit: history.JumpToMessage,
 		OnJumpLatest:      history.ReloadLatest,
+		OnStartPairing: func(peerDeviceID string) {
+			go func() {
+				updated, err := s.desktopApp.StartPairing(peerDeviceID)
+				if err != nil {
+					log.Printf("start pairing %s: %v", peerDeviceID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyStartPairingResult(peerDeviceID, updated, err)
+				})
+			}()
+		},
+		OnAcceptPairing: func(pairingID string) {
+			go func() {
+				updated, err := s.desktopApp.AcceptPairing(pairingID)
+				if err != nil {
+					log.Printf("accept pairing %s: %v", pairingID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyAcceptPairingResult(pairingID, updated, err)
+				})
+			}()
+		},
+		OnConfirmPairing: func(pairingID string) {
+			go func() {
+				updated, err := s.desktopApp.ConfirmPairing(pairingID)
+				if err != nil {
+					log.Printf("confirm pairing %s: %v", pairingID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyConfirmPairingResult(pairingID, updated, err)
+				})
+			}()
+		},
+		OnRejectPairing: func(pairingID string) {
+			go func() {
+				updated, err := s.desktopApp.RejectPairing(pairingID)
+				if err != nil {
+					log.Printf("reject pairing %s: %v", pairingID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyRejectPairingResult(pairingID, updated, err)
+				})
+			}()
+		},
+		OnAddPeerByAddress: func(address string) {
+			go func() {
+				updated, err := s.desktopApp.AddPeerByAddress(address)
+				if err != nil {
+					log.Printf("add peer %s: %v", address, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyAddPeerByAddressResult(address, updated, err)
+				})
+			}()
+		},
+		OnSetPeerRemark: func(deviceID, remarkName string) {
+			go func() {
+				updated, err := s.desktopApp.SetPeerRemark(deviceID, remarkName)
+				if err != nil {
+					log.Printf("set peer remark %s: %v", deviceID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifySetPeerRemarkResult(deviceID, updated, err)
+				})
+			}()
+		},
+		OnSetPeerPinned: func(deviceID string, pinned bool) {
+			go func() {
+				updated, err := s.desktopApp.SetPeerPinned(deviceID, pinned)
+				if err != nil {
+					log.Printf("set peer pinned %s: %v", deviceID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifySetPeerPinnedResult(deviceID, updated, err)
+				})
+			}()
+		},
+		OnDeletePeer: func(deviceID string) {
+			go func() {
+				err := s.desktopApp.DeletePeer(deviceID)
+				if err != nil {
+					log.Printf("delete peer %s: %v", deviceID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyDeletePeerResult(deviceID, err)
+				})
+			}()
+		},
+		OnCreateConversationForPeer: func(peerDeviceID string) {
+			go func() {
+				conv, err := s.desktopApp.CreateConversation(peerDeviceID, "")
+				if err != nil {
+					log.Printf("create conversation for %s: %v", peerDeviceID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyCreateConversationForPeerResult(peerDeviceID, conv, err)
+				})
+			}()
+		},
 	})
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{

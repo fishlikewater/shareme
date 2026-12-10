@@ -341,15 +341,17 @@ func (s *Store) Ready() bool {
 	return s.ready
 }
 
-// ChatWindow 是聊天历史窗口的内存态：older 分页、游标、加载/错误与锚定标记。
+// ChatWindow 是聊天历史窗口的内存态：older 分页、游标、加载/错误、
+// 锚定标记（跳转到历史命中）与高亮消息。
 type ChatWindow struct {
-	ConversationID string
-	OlderMessages  []appruntime.MessageSnapshot
-	HasMore        bool
-	NextCursor     string
-	Loading        bool
-	Error          string
-	Anchored       bool
+	ConversationID     string
+	OlderMessages      []appruntime.MessageSnapshot
+	HasMore            bool
+	NextCursor         string
+	Loading            bool
+	Error              string
+	Anchored           bool
+	HighlightMessageID string
 }
 
 func (s *Store) ChatWindow() ChatWindow {

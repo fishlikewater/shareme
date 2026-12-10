@@ -21,6 +21,8 @@ type ChatMessage struct {
 	FilePath       string
 	FileExists     bool
 	Transfer       *appruntime.TransferSnapshot
+	// Highlighted 标记搜索命中跳转后的目标消息（视图描边高亮）。
+	Highlighted bool
 }
 
 // BuildChatMessages 对齐 v3 buildConversationMessages：older 窗口与实时快照
@@ -101,6 +103,45 @@ func findUnreadDividerIndex(messages []ChatMessage, boundary string) int {
 			continue
 		}
 		if createdAt.After(boundaryAt) {
+			return i
+		}
+	}
+	return -1
+}
+
+// newMessageCount 计算基线消息之后新增的消息数（基线为贴底时最后一条
+// 消息在完整列表中的索引）。越界或异常输入按 0 处理。
+func newMessageCount(total, tailIndex int) int {
+	if total <= 0 || tailIndex < 0 || tailIndex >= total {
+		return 0
+	}
+	return total - tailIndex - 1
+}
+
+// chatListRowIndex 把消息索引换算为列表行索引：未读分隔线伪行插在某条
+// 消息之前时，其后的行整体下移一行。
+func chatListRowIndex(messageIdx, dividerIdx int) int {
+	if messageIdx < 0 {
+		return -1
+	}
+	if dividerIdx >= 0 && messageIdx >= dividerIdx {
+		return messageIdx + 1
+	}
+	return messageIdx
+}
+
+// searchHitDirectionLabel 对齐 v3 MessageSearchPanel：我发出/收到。
+func searchHitDirectionLabel(direction string) string {
+	if direction == "outgoing" {
+		return "我发出"
+	}
+	return "收到"
+}
+
+// findChatMessageIndex 返回消息在渲染列表中的索引，未找到为 -1。
+func findChatMessageIndex(messages []ChatMessage, messageID string) int {
+	for i, message := range messages {
+		if message.MessageID == messageID {
 			return i
 		}
 	}

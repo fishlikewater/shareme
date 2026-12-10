@@ -1,15 +1,23 @@
 package workbench
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+
+	appruntime "shareme/backend/internal/app"
+)
 
 // Hooks 由 mygo 壳注入：侧栏折叠状态变化时持久化（保存失败由壳记录）；
-// 选中会话时由壳异步标记已读；删除消息交给壳的异步协调器。
+// 选中会话时由壳异步标记已读；删除消息交给壳的异步协调器；搜索、命中
+// 跳转与回底恢复最新页由壳的历史状态机执行。
 type Hooks struct {
 	OnSidebarToggled     func(collapsed bool)
 	OnSelectConversation func(conversationID string)
 	OnLoadOlder          func()
 	OnSendText           func(conversationID, body string)
 	OnDeleteMessage      func(messageID string)
+	OnSearchText         func(conversationID, query string)
+	OnSelectSearchHit    func(hit appruntime.MessageSearchHitSnapshot)
+	OnJumpLatest         func()
 }
 
 var viewHooks Hooks

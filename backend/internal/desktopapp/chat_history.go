@@ -11,16 +11,24 @@ import (
 )
 
 // chatHistory 平移 v3 useConversationHistory 的窗口状态机：
-// 会话切换守卫、单飞、过期响应丢弃、older 合并去重。
+// 会话切换守卫、单飞、过期响应丢弃、older 合并去重与搜索命中跳转。
 type chatHistory struct {
-	st       *store.Store
-	loadPage func(conversationID, beforeCursor string) (appruntime.MessageHistoryPageSnapshot, error)
+	st           *store.Store
+	loadPage     func(conversationID, beforeCursor string) (appruntime.MessageHistoryPageSnapshot, error)
+	loadEndingAt func(conversationID, endingAtCursor string) (appruntime.MessageHistoryPageSnapshot, error)
 
 	mu sync.Mutex
+	// seq 是窗口替换类请求（跳转/重载）的序号：慢响应回来时序号已变
+	// 则丢弃，避免同会话快速操作互相覆盖。
+	seq int64
 }
 
-func newChatHistory(st *store.Store, loadPage func(conversationID, beforeCursor string) (appruntime.MessageHistoryPageSnapshot, error)) *chatHistory {
-	return &chatHistory{st: st, loadPage: loadPage}
+func newChatHistory(
+	st *store.Store,
+	loadPage func(conversationID, beforeCursor string) (appruntime.MessageHistoryPageSnapshot, error),
+	loadEndingAt func(conversationID, endingAtCursor string) (appruntime.MessageHistoryPageSnapshot, error),
+) *chatHistory {
+	return &chatHistory{st: st, loadPage: loadPage, loadEndingAt: loadEndingAt}
 }
 
 // Open 切换到会话并加载最新一页；会话未变则保留现有窗口。
@@ -34,9 +42,11 @@ func (h *chatHistory) Open(conversationID string) {
 		h.mu.Unlock()
 		return
 	}
+	h.seq++
+	requestSeq := h.seq
 	h.st.SetChatWindow(store.ChatWindow{ConversationID: conversationID, Loading: true})
 	h.mu.Unlock()
-	h.loadLatest(conversationID)
+	h.loadLatest(conversationID, requestSeq)
 }
 
 // ReloadLatest 强制重载当前会话的最新页（回到底部语义）。
@@ -46,9 +56,11 @@ func (h *chatHistory) ReloadLatest() {
 		return
 	}
 	h.mu.Lock()
+	h.seq++
+	requestSeq := h.seq
 	h.st.SetChatWindow(store.ChatWindow{ConversationID: conversationID, Loading: true})
 	h.mu.Unlock()
-	h.loadLatest(conversationID)
+	h.loadLatest(conversationID, requestSeq)
 }
 
 // LoadOlder 加载更早一页；loading/无更多/无游标时跳过（单飞由窗口 Loading 保证）。
@@ -90,11 +102,14 @@ func (h *chatHistory) LoadOlder() {
 	}()
 }
 
-func (h *chatHistory) loadLatest(conversationID string) {
+func (h *chatHistory) loadLatest(conversationID string, requestSeq int64) {
 	go func() {
 		page, err := h.loadPage(conversationID, "")
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if h.seq != requestSeq {
+			return
+		}
 		current := h.st.ChatWindow()
 		if current.ConversationID != conversationID {
 			return
@@ -111,6 +126,55 @@ func (h *chatHistory) loadLatest(conversationID string) {
 			OlderMessages:  page.Messages,
 			HasMore:        page.HasMore,
 			NextCursor:     page.NextCursor,
+		})
+	}()
+}
+
+// JumpToMessage 以搜索命中游标加载 endingAt 页替换窗口，锚定并高亮目标
+// 消息；会话已切换或响应过期时丢弃。语义对齐 v3 history.jumpToMessage。
+func (h *chatHistory) JumpToMessage(hit appruntime.MessageSearchHitSnapshot) {
+	conversationID := hit.Message.ConversationID
+	if conversationID == "" || hit.Cursor == "" {
+		return
+	}
+	h.mu.Lock()
+	current := h.st.ChatWindow()
+	if current.ConversationID != conversationID {
+		h.mu.Unlock()
+		return
+	}
+	h.seq++
+	requestSeq := h.seq
+	current.Loading = true
+	current.Error = ""
+	h.st.SetChatWindow(current)
+	h.mu.Unlock()
+
+	go func() {
+		page, err := h.loadEndingAt(conversationID, hit.Cursor)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.seq != requestSeq {
+			return
+		}
+		current := h.st.ChatWindow()
+		if current.ConversationID != conversationID {
+			return
+		}
+		if err != nil {
+			log.Printf("jump to message %s: %v", hit.Message.MessageID, err)
+			current.Loading = false
+			current.Error = "加载历史消息失败"
+			h.st.SetChatWindow(current)
+			return
+		}
+		h.st.SetChatWindow(store.ChatWindow{
+			ConversationID:     conversationID,
+			OlderMessages:      page.Messages,
+			HasMore:            page.HasMore,
+			NextCursor:         page.NextCursor,
+			Anchored:           true,
+			HighlightMessageID: hit.Message.MessageID,
 		})
 	}()
 }

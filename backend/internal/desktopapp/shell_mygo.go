@@ -8,10 +8,12 @@ import (
 	"log"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	appruntime "shareme/backend/internal/app"
 	"shareme/backend/internal/buildinfo"
 	"shareme/backend/internal/desktopapp/uiviews/floatball"
 	"shareme/backend/internal/desktopapp/uiviews/store"
@@ -41,7 +43,8 @@ func (s *mygoShell) setup() {
 	workbench.SetSidebarCollapsed(initialWorkbenchCollapsed(dataDir))
 	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile))
 	s.markRead = newMarkReadTracker()
-	history := newChatHistory(store.Default(), s.desktopApp.ListMessageHistory)
+	history := newChatHistory(store.Default(), s.desktopApp.ListMessageHistory, s.desktopApp.ListMessageHistoryEndingAt)
+	searcher := newChatSearcher(300 * time.Millisecond)
 	workbench.SetHooks(workbench.Hooks{
 		OnSidebarToggled: saver.Save,
 		OnSelectConversation: func(conversationID string) {
@@ -63,6 +66,15 @@ func (s *mygoShell) setup() {
 				})
 			}, messageID)
 		},
+		OnSearchText: func(conversationID, query string) {
+			searcher.Search(s.desktopApp.SearchMessages, func(conversationID, query string, hits []appruntime.MessageSearchHitSnapshot, err error) {
+				s.win.Update(func() {
+					workbench.NotifySearchResult(conversationID, query, hits, err)
+				})
+			}, conversationID, query)
+		},
+		OnSelectSearchHit: history.JumpToMessage,
+		OnJumpLatest:      history.ReloadLatest,
 	})
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{

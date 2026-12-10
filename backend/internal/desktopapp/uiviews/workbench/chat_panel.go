@@ -18,7 +18,17 @@ var (
 	composerSending = ui.NewSignal(false)
 	// chatCommandError 是删除等聊天命令的错误行（成功/重试时清空）。
 	chatCommandError = ui.NewSignal("")
+	// chatTailMessageID 是「回到底部」新消息计数的基线：列表贴底时记录
+	// 最后一条消息的 ID；离开底部后其后的消息才算新消息（加载更早历史
+	// 不计入，对齐 v3 尾消息索引语义）。
+	chatTailMessageID = ui.NewSignal("")
+	// chatJumpRev 在每次点击搜索命中时自增，令高亮滚动 Watch 在重复点击
+	// 同一命中时仍重新居中。
+	chatJumpRev = ui.NewSignal(0)
 )
+
+// chatListEl 指向最近一次构建的消息列表，供回底按钮与高亮滚动使用。
+var chatListEl *ui.ListElement[ChatMessage, string]
 
 var sendButtonBusyBg = s.RGB(148, 163, 184)
 
@@ -80,9 +90,20 @@ func chatPanel() {
 						return selectedSessionLabel(st.Snapshot())
 					}).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(textColor))
 					ui.Box().Style(s.Grow(1))
-					ui.Text("文本消息（文件/搜索/管理 3.3b–c）").
+					ui.ButtonBase().
+						OnClick(func() { SetSearchOpen(!searchOpen.Get()) }).
+						Children(func() {
+							ui.Text(func() string {
+								if searchOpen.Get() {
+									return "关闭搜索"
+								}
+								return "搜索"
+							}).Style(s.FontSize(10), s.TextColor(secondaryColor))
+						})
+					ui.Text("聊天（文本/文件/搜索/管理）").
 						Style(s.FontSize(10), s.TextColor(mutedColor))
 				})
+			ui.Show(searchOpen, chatSearchPanel)
 			ui.Text(func() string {
 				st.Version().Get()
 				window := st.ChatWindow()
@@ -104,11 +125,21 @@ func chatPanel() {
 						ui.Text("加载更早消息").Style(s.FontSize(11), s.TextColor(secondaryColor))
 					})
 			})
-			ui.List(chatItemsSource(st), func(message ChatMessage) string {
+			listEl := ui.List(chatItemsSource(st), func(message ChatMessage) string {
+				if message.Highlighted {
+					return message.MessageID + "#highlight"
+				}
 				return message.MessageID
 			}, func(message ChatMessage, _ ui.ListRow) { chatRow(message) }).
 				FollowEnd().
 				Style(s.Grow(1), s.Width(s.Fill))
+			chatListEl = listEl
+			ui.Show(func() bool {
+				st.Version().Get()
+				return st.ChatWindow().Anchored || !listEl.AtEnd()
+			}, func() {
+				jumpToBottomRow(st)
+			})
 			ui.Show(func() bool {
 				st.Version().Get()
 				window := st.ChatWindow()
@@ -125,6 +156,7 @@ func chatPanel() {
 			}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
 			chatComposer()
 		})
+	installChatNavWatches(st)
 }
 
 // unreadDividerKind 是列表中的未读分隔线伪行；不参与消息模型。
@@ -137,6 +169,11 @@ func chatItemsSource(st *store.Store) func() []ChatMessage {
 		st.Version().Get()
 		window := st.ChatWindow()
 		messages := BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)
+		if window.HighlightMessageID != "" {
+			if idx := findChatMessageIndex(messages, window.HighlightMessageID); idx >= 0 {
+				messages[idx].Highlighted = true
+			}
+		}
 		boundary := st.UnreadBoundary()
 		if boundary.ConversationID != window.ConversationID {
 			return messages
@@ -154,6 +191,160 @@ func chatItemsSource(st *store.Store) func() []ChatMessage {
 		out = append(out, messages[idx:]...)
 		return out
 	}
+}
+
+// chatMessageTotal 返回当前窗口的渲染消息数（不含分隔线伪行）。
+func chatMessageTotal(st *store.Store) int {
+	window := st.ChatWindow()
+	return len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages))
+}
+
+// chatNewMessageCount 计算离开底部后的新消息数：以贴底时最后一条消息
+// 的 ID 为基线，只统计其后到达的消息。
+func chatNewMessageCount(st *store.Store) int {
+	tailID := chatTailMessageID.Get()
+	if tailID == "" {
+		return 0
+	}
+	window := st.ChatWindow()
+	messages := BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)
+	idx := findChatMessageIndex(messages, tailID)
+	if idx < 0 {
+		return 0
+	}
+	return newMessageCount(len(messages), idx)
+}
+
+// jumpToBottomRow 绘制「回到底部」按钮行（列表贴底且未锚定时隐藏）。
+func jumpToBottomRow(st *store.Store) {
+	ui.Row().
+		Style(s.Width(s.Fill), s.Justify(s.Center)).
+		Children(func() {
+			ui.ButtonBase().
+				OnClick(func() { jumpChatToBottom(st) }).
+				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(999), s.Background(navActiveBg)).
+				Children(func() {
+					ui.Text(func() string {
+						st.Version().Get()
+						if st.ChatWindow().Anchored {
+							return "回到底部"
+						}
+						count := chatNewMessageCount(st)
+						if count > 0 {
+							return "回到底部，" + strconv.Itoa(count) + " 条新消息"
+						}
+						return "回到底部"
+					}).Style(s.FontSize(10), s.TextColor(secondaryColor))
+				})
+		})
+}
+
+// chatReturnPending 标记「锚定态点了回到底部」：壳重载最新页完成后，
+// 列表需要主动滚到尾部（重载替换窗口但列表不会自动跟随）。
+var chatReturnPending bool
+
+// jumpChatToBottom 锚定时回最新页（壳重载），否则把列表滚到尾部恢复跟随。
+func jumpChatToBottom(st *store.Store) {
+	if st.ChatWindow().Anchored {
+		if viewHooks.OnJumpLatest == nil {
+			chatReturnPending = false
+			if chatListEl != nil {
+				chatListEl.ScrollToEnd()
+			}
+			return
+		}
+		chatReturnPending = true
+		startChatReturnLoop(st)
+		viewHooks.OnJumpLatest()
+		return
+	}
+	if chatListEl != nil {
+		chatListEl.ScrollToEnd()
+	}
+}
+
+// startChatReturnLoop 在点击回底后的逐帧检查：重载完成前保持等待，
+// 完成后再把列表滚到尾部并重试到真的到达底部（重载当帧行数可能未重建）。
+func startChatReturnLoop(st *store.Store) {
+	tries := 0
+	ui.OnFrame(func(ui.Frame) bool {
+		if !chatReturnPending {
+			return false
+		}
+		window := st.ChatWindow()
+		if window.Loading || window.Anchored || window.HighlightMessageID != "" {
+			return true
+		}
+		if chatListEl != nil && !chatListEl.AtEnd() && tries < 8 {
+			chatListEl.ScrollToEnd()
+			tries++
+			return true
+		}
+		chatReturnPending = false
+		return false
+	})
+}
+
+// installChatNavWatches 在面板构建时注册回底计数基线与高亮居中滚动。
+// 与本次构建的列表元素同生命周期，元素换代后自动跟随新元素。
+func installChatNavWatches(st *store.Store) {
+	ui.Watch(func() string {
+		st.Version().Get()
+		if chatListEl == nil || !chatListEl.AtEnd() {
+			return "away"
+		}
+		window := st.ChatWindow()
+		messages := BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)
+		if len(messages) == 0 {
+			return "empty"
+		}
+		return messages[len(messages)-1].MessageID
+	}, func(v, _ string) {
+		if v == "away" {
+			return
+		}
+		if v == "empty" {
+			chatTailMessageID.Set("")
+			return
+		}
+		chatTailMessageID.Set(v)
+	})
+	ui.Watch(func() string {
+		st.Version().Get()
+		window := st.ChatWindow()
+		if window.HighlightMessageID == "" {
+			return ""
+		}
+		return window.HighlightMessageID + "#" + strconv.Itoa(chatMessageTotal(st)) + "#" + strconv.Itoa(chatJumpRev.Get())
+	}, func(v, _ string) {
+		if v == "" || chatListEl == nil {
+			return
+		}
+		window := st.ChatWindow()
+		if window.HighlightMessageID == "" {
+			return
+		}
+		messages := BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)
+		idx := findChatMessageIndex(messages, window.HighlightMessageID)
+		if idx < 0 {
+			return
+		}
+		dividerIdx := -1
+		boundary := st.UnreadBoundary()
+		if boundary.ConversationID == window.ConversationID {
+			dividerIdx = findUnreadDividerIndex(messages, boundary.LastReadAt)
+		}
+		chatListEl.ScrollTo(chatListRowIndex(idx, dividerIdx), s.Center)
+	})
+}
+
+// resetChatAssistState 复位搜索与回底辅助状态（测试隔离用）。
+func resetChatAssistState() {
+	searchOpen.Set(false)
+	resetChatSearch()
+	chatTailMessageID.Set("")
+	chatJumpRev.Set(0)
+	chatReturnPending = false
 }
 
 // selectedSessionStatusColor 返回选中会话对端的头部状态点颜色（与会话行同源）。
@@ -260,6 +451,23 @@ func copiedTipVisible(messageID string) bool {
 	return time.Since(at) < copyTipDuration
 }
 
+// highlightBorderWidth 搜索命中跳转目标的描边宽度（未命中不描边）。
+func highlightBorderWidth(highlighted bool) float32 {
+	if highlighted {
+		return 2
+	}
+	return 0
+}
+
+// highlightBorderColor 描边色：入站气泡白底用主青色，出站气泡青底用深青，
+// 保证两种方向的目标消息都能看出描边。
+func highlightBorderColor(outgoing bool) s.Color {
+	if outgoing {
+		return s.RGB(8, 70, 66)
+	}
+	return tealColor
+}
+
 // bubbleActionColor 操作按钮文字色：出站气泡底色深用浅色，入站用次要灰。
 func bubbleActionColor(outgoing bool) s.Color {
 	if outgoing {
@@ -297,6 +505,8 @@ func fileMessageCard(message ChatMessage) {
 			ui.Column().
 				Style(s.Width(340), s.Gap(4),
 					s.PaddingX(12), s.PaddingY(8), s.Radius(10),
+					s.BorderWidth(highlightBorderWidth(message.Highlighted)),
+					s.BorderColor(highlightBorderColor(outgoing)),
 					s.Background(fileCardBg),
 				).
 				Children(func() {
@@ -389,6 +599,8 @@ func chatBubbleRow(message ChatMessage) {
 			ui.Column().
 				Style(s.Gap(2),
 					s.PaddingX(10), s.PaddingY(6), s.Radius(10),
+					s.BorderWidth(highlightBorderWidth(message.Highlighted)),
+					s.BorderColor(highlightBorderColor(outgoing)),
 					s.Background(func() s.Color {
 						if outgoing {
 							return tealColor

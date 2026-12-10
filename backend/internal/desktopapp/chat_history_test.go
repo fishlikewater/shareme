@@ -31,7 +31,7 @@ func TestChatHistoryOpenLoadsLatestPage(t *testing.T) {
 		calls = append(calls, convID+"|"+cursor)
 		mu.Unlock()
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m2", convID, 2)}, true, "cur-1"), nil
-	})
+	}, nil)
 
 	history.Open("c1")
 	waitUntil(t, "window loaded", func() bool { return !st.ChatWindow().Loading && len(st.ChatWindow().OlderMessages) == 1 })
@@ -61,7 +61,7 @@ func TestChatHistoryLoadOlderMergesAndGuards(t *testing.T) {
 		<-release // 在飞阻塞，供单飞断言
 		// 第二页只含未见过的更早消息（不含 m3），以区分「合并保留」与「整窗替换」。
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m1", convID, 1), histMsg("m2", convID, 2)}, false, ""), nil
-	})
+	}, nil)
 
 	history.Open("c1")
 	waitUntil(t, "initial page", func() bool { return !st.ChatWindow().Loading })
@@ -114,7 +114,7 @@ func TestChatHistoryStaleSessionResponseDropped(t *testing.T) {
 			<-release
 		}
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m-"+convID, convID, 1)}, false, ""), nil
-	})
+	}, nil)
 
 	history.Open("c1")
 	waitUntil(t, "loading starts", func() bool { return st.ChatWindow().Loading })
@@ -137,7 +137,7 @@ func TestChatHistoryStaleOlderResponseDropped(t *testing.T) {
 			return page(convID, []appruntime.MessageSnapshot{histMsg("m-old", convID, 0)}, false, ""), nil
 		}
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m-latest-"+convID, convID, 5)}, true, "cur-old"), nil
-	})
+	}, nil)
 
 	history.Open("c1")
 	waitUntil(t, "c1 latest loaded", func() bool {
@@ -171,7 +171,7 @@ func TestChatHistoryErrorKeepsRetryableState(t *testing.T) {
 			return appruntime.MessageHistoryPageSnapshot{}, errors.New("boom")
 		}
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m1", convID, 1)}, false, ""), nil
-	})
+	}, nil)
 
 	history.Open("c1")
 	waitUntil(t, "error settled", func() bool { return !st.ChatWindow().Loading && st.ChatWindow().Error != "" })
@@ -194,7 +194,7 @@ func TestChatHistoryReloadLatestResetsWindow(t *testing.T) {
 			return page(convID, []appruntime.MessageSnapshot{histMsg("m9", convID, 9)}, false, ""), nil
 		}
 		return page(convID, []appruntime.MessageSnapshot{histMsg("m0", convID, 0)}, false, ""), nil
-	})
+	}, nil)
 	st.SetChatWindow(store.ChatWindow{ConversationID: "c1", OlderMessages: []appruntime.MessageSnapshot{histMsg("old", "c1", 5)}, HasMore: true, NextCursor: "cur"})
 
 	history.ReloadLatest()
@@ -202,5 +202,226 @@ func TestChatHistoryReloadLatestResetsWindow(t *testing.T) {
 	w := st.ChatWindow()
 	if w.OlderMessages[0].MessageID != "m9" || w.HasMore {
 		t.Fatalf("reload must reset window: %+v", w)
+	}
+}
+
+func TestChatHistoryJumpToMessageReplacesWindow(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID: "c1",
+		OlderMessages:  []appruntime.MessageSnapshot{histMsg("m1", "c1", 1)},
+	})
+	var gotConv, gotCursor string
+	history := newChatHistory(st, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		return page(convID, nil, false, ""), nil
+	}, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		gotConv, gotCursor = convID, cursor
+		return page(convID, []appruntime.MessageSnapshot{histMsg("m5", convID, 5), histMsg("m6", convID, 6)}, true, "older-1"), nil
+	})
+
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m5", ConversationID: "c1"},
+		Cursor:  "hit-cur",
+	})
+	waitUntil(t, "jump window applied", func() bool { return st.ChatWindow().HighlightMessageID == "m5" })
+	w := st.ChatWindow()
+	if gotConv != "c1" || gotCursor != "hit-cur" {
+		t.Fatalf("endingAt call = (%q,%q)", gotConv, gotCursor)
+	}
+	if !w.Anchored || w.Loading || w.Error != "" {
+		t.Fatalf("window flags = %+v", w)
+	}
+	if len(w.OlderMessages) != 2 || w.OlderMessages[0].MessageID != "m5" || !w.HasMore || w.NextCursor != "older-1" {
+		t.Fatalf("window page = %+v", w)
+	}
+}
+
+func TestChatHistoryJumpToMessageGuardsConversation(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{ConversationID: "c2"})
+	called := false
+	history := newChatHistory(st, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		return page(convID, nil, false, ""), nil
+	}, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		called = true
+		return page(convID, nil, false, ""), nil
+	})
+
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m1", ConversationID: "c1"},
+		Cursor:  "cur",
+	})
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m1", ConversationID: "c2"},
+	})
+	time.Sleep(30 * time.Millisecond)
+	if called {
+		t.Fatalf("jump must not load when conversation differs or cursor empty")
+	}
+	if w := st.ChatWindow(); w.ConversationID != "c2" || w.Anchored || w.Loading {
+		t.Fatalf("window untouched = %+v", w)
+	}
+}
+
+func TestChatHistoryJumpToMessageErrorKeepsWindow(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID: "c1",
+		OlderMessages:  []appruntime.MessageSnapshot{histMsg("m1", "c1", 1)},
+	})
+	history := newChatHistory(st, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		return page(convID, nil, false, ""), nil
+	}, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		return appruntime.MessageHistoryPageSnapshot{}, errors.New("network down")
+	})
+
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m5", ConversationID: "c1"},
+		Cursor:  "hit-cur",
+	})
+	waitUntil(t, "jump error", func() bool { return !st.ChatWindow().Loading && st.ChatWindow().Error != "" })
+	w := st.ChatWindow()
+	if w.Error != "加载历史消息失败" || len(w.OlderMessages) != 1 || w.OlderMessages[0].MessageID != "m1" {
+		t.Fatalf("failed jump must keep window: %+v", w)
+	}
+	if w.Anchored || w.HighlightMessageID != "" {
+		t.Fatalf("failed jump must not anchor or highlight: %+v", w)
+	}
+}
+
+func TestChatHistoryReloadLatestClearsAnchorAndHighlight(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID:     "c1",
+		Anchored:           true,
+		HighlightMessageID: "m5",
+		OlderMessages:      []appruntime.MessageSnapshot{histMsg("m5", "c1", 5)},
+	})
+	history := newChatHistory(st, func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+		return page(convID, []appruntime.MessageSnapshot{histMsg("m9", convID, 9)}, false, ""), nil
+	}, nil)
+
+	history.ReloadLatest()
+	waitUntil(t, "latest reloaded", func() bool {
+		w := st.ChatWindow()
+		return !w.Loading && len(w.OlderMessages) == 1 && w.OlderMessages[0].MessageID == "m9"
+	})
+	w := st.ChatWindow()
+	if w.Anchored || w.HighlightMessageID != "" {
+		t.Fatalf("reload must clear anchor and highlight: %+v", w)
+	}
+}
+
+func TestChatHistoryStaleJumpResponseDropped(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{ConversationID: "c1"})
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	history := newChatHistory(st,
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			return page(convID, nil, false, ""), nil
+		},
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+				return page(convID, []appruntime.MessageSnapshot{histMsg("m5", convID, 5)}, false, ""), nil
+			}
+			return page(convID, []appruntime.MessageSnapshot{histMsg("m7", convID, 7)}, false, ""), nil
+		})
+
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m5", ConversationID: "c1"},
+		Cursor:  "cur-1",
+	})
+	<-firstStarted
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m7", ConversationID: "c1"},
+		Cursor:  "cur-2",
+	})
+	waitUntil(t, "second jump applied", func() bool {
+		return st.ChatWindow().HighlightMessageID == "m7"
+	})
+	close(releaseFirst)
+	time.Sleep(30 * time.Millisecond)
+	w := st.ChatWindow()
+	if w.HighlightMessageID != "m7" || len(w.OlderMessages) != 1 || w.OlderMessages[0].MessageID != "m7" {
+		t.Fatalf("stale jump overwrote newer window: %+v", w)
+	}
+}
+
+func TestChatHistoryReloadLatestDropsInflightJump(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{ConversationID: "c1"})
+	jumpStarted := make(chan struct{})
+	releaseJump := make(chan struct{})
+	var once sync.Once
+	history := newChatHistory(st,
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			return page(convID, []appruntime.MessageSnapshot{histMsg("m9", convID, 9)}, false, ""), nil
+		},
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			once.Do(func() { close(jumpStarted) })
+			<-releaseJump
+			return page(convID, []appruntime.MessageSnapshot{histMsg("m5", convID, 5)}, false, ""), nil
+		})
+
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m5", ConversationID: "c1"},
+		Cursor:  "cur-1",
+	})
+	<-jumpStarted
+	history.ReloadLatest()
+	waitUntil(t, "reload applied", func() bool {
+		w := st.ChatWindow()
+		return !w.Loading && len(w.OlderMessages) == 1 && w.OlderMessages[0].MessageID == "m9"
+	})
+	close(releaseJump)
+	time.Sleep(30 * time.Millisecond)
+	w := st.ChatWindow()
+	if w.HighlightMessageID != "" || w.Anchored || w.OlderMessages[0].MessageID != "m9" {
+		t.Fatalf("inflight jump overwrote reload: %+v", w)
+	}
+}
+
+func TestChatHistoryJumpDropsInflightReload(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{ConversationID: "c1", Anchored: true, HighlightMessageID: "m1"})
+	reloadStarted := make(chan struct{})
+	releaseReload := make(chan struct{})
+	var once sync.Once
+	history := newChatHistory(st,
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			if cursor == "" {
+				once.Do(func() { close(reloadStarted) })
+				<-releaseReload
+				return page(convID, []appruntime.MessageSnapshot{histMsg("m9", convID, 9)}, false, ""), nil
+			}
+			return page(convID, nil, false, ""), nil
+		},
+		func(convID, cursor string) (appruntime.MessageHistoryPageSnapshot, error) {
+			return page(convID, []appruntime.MessageSnapshot{histMsg("m7", convID, 7)}, false, ""), nil
+		})
+
+	history.ReloadLatest()
+	<-reloadStarted
+	history.JumpToMessage(appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{MessageID: "m7", ConversationID: "c1"},
+		Cursor:  "cur-1",
+	})
+	waitUntil(t, "jump applied", func() bool {
+		return st.ChatWindow().HighlightMessageID == "m7"
+	})
+	close(releaseReload)
+	time.Sleep(30 * time.Millisecond)
+	w := st.ChatWindow()
+	if w.HighlightMessageID != "m7" || !w.Anchored || len(w.OlderMessages) != 1 || w.OlderMessages[0].MessageID != "m7" {
+		t.Fatalf("inflight reload overwrote newer jump: %+v", w)
 	}
 }

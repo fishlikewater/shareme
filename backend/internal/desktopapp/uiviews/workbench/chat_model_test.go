@@ -314,3 +314,59 @@ func TestFindUnreadDividerIndex(t *testing.T) {
 		t.Fatalf("empty list index = %d, want -1", got)
 	}
 }
+
+func TestNewMessageCount(t *testing.T) {
+	// tailIndex 为贴底时最后一条消息在完整列表中的索引（ID 基线语义），
+	// 加载更早历史只会移动该索引而不会增大计数。
+	cases := []struct {
+		total, tailIndex, want int
+	}{
+		{0, 0, 0},
+		{5, 4, 0},
+		{6, 4, 1},
+		{10, 2, 7},
+		{5, 5, 0},
+		{5, 9, 0},
+		{5, -1, 0},
+		{-1, -1, 0},
+	}
+	for _, c := range cases {
+		if got := newMessageCount(c.total, c.tailIndex); got != c.want {
+			t.Fatalf("newMessageCount(%d,%d) = %d, want %d", c.total, c.tailIndex, got, c.want)
+		}
+	}
+}
+
+func TestChatListRowIndex(t *testing.T) {
+	cases := []struct {
+		messageIdx, dividerIdx, want int
+	}{
+		{-1, 2, -1},
+		{0, -1, 0},
+		{3, -1, 3},
+		{0, 2, 0},
+		{2, 2, 3},
+		{5, 2, 6},
+	}
+	for _, c := range cases {
+		if got := chatListRowIndex(c.messageIdx, c.dividerIdx); got != c.want {
+			t.Fatalf("chatListRowIndex(%d,%d) = %d, want %d", c.messageIdx, c.dividerIdx, got, c.want)
+		}
+	}
+}
+
+func TestSearchHitDirectionLabelAndIndex(t *testing.T) {
+	if got := searchHitDirectionLabel("outgoing"); got != "我发出" {
+		t.Fatalf("outgoing label = %q", got)
+	}
+	if got := searchHitDirectionLabel("incoming"); got != "收到" {
+		t.Fatalf("incoming label = %q", got)
+	}
+	messages := []ChatMessage{{MessageID: "m1"}, {MessageID: "m2"}}
+	if got := findChatMessageIndex(messages, "m2"); got != 1 {
+		t.Fatalf("index = %d, want 1", got)
+	}
+	if got := findChatMessageIndex(messages, "missing"); got != -1 {
+		t.Fatalf("missing index = %d, want -1", got)
+	}
+}

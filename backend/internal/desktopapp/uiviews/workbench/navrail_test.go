@@ -26,6 +26,7 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	composerError.Set("")
 	composerSending.Set(false)
 	chatCommandError.Set("")
+	resetChatAssistState()
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)

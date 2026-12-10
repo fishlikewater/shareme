@@ -380,3 +380,15 @@ func TestCopiedMessageSetAndExpire(t *testing.T) {
 		t.Fatalf("copied reset = (%q,%v)", id, at)
 	}
 }
+
+func TestChatWindowHighlightMessageIDRoundTrip(t *testing.T) {
+	s := newTestStore(1)
+	s.SetChatWindow(ChatWindow{ConversationID: "c1", HighlightMessageID: "m1"})
+	if got := s.ChatWindow().HighlightMessageID; got != "m1" {
+		t.Fatalf("HighlightMessageID = %q, want m1", got)
+	}
+	s.SetChatWindow(ChatWindow{ConversationID: "c1"})
+	if got := s.ChatWindow().HighlightMessageID; got != "" {
+		t.Fatalf("HighlightMessageID = %q, want cleared", got)
+	}
+}

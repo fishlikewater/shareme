@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -697,5 +698,253 @@ func TestChatCommandErrorClearsOnConversationSwitch(t *testing.T) {
 	}
 	if tester.HasText("删除消息失败") {
 		t.Fatalf("delete error line must disappear after switch, texts=%q", tester.Texts())
+	}
+}
+
+func longChatSnapshot() appruntime.BootstrapSnapshot {
+	now := time.Now()
+	sn := chatSnapshot()
+	sn.Messages = nil
+	for i := 1; i <= 20; i++ {
+		direction := "incoming"
+		if i%2 == 0 {
+			direction = "outgoing"
+		}
+		sn.Messages = append(sn.Messages, appruntime.MessageSnapshot{
+			MessageID:      fmt.Sprintf("gm%02d", i),
+			ConversationID: "conv-a",
+			Direction:      direction,
+			Kind:           "text",
+			Body:           fmt.Sprintf("长消息 %02d", i),
+			Status:         "sent",
+			CreatedAt:      now.Add(time.Duration(i-21) * time.Minute).Format(time.RFC3339),
+		})
+	}
+	return sn
+}
+
+func setupLongChat(t *testing.T) (*ui.Tester, *store.Store) {
+	t.Helper()
+	st := resetWorkbench(t, longChatSnapshot())
+	SetSelectedConversationID("conv-a")
+	openChatWindow(st, "conv-a", false)
+	tester := ui.NewTester(View, 1360, 900)
+	t.Cleanup(tester.Close)
+	return tester, st
+}
+
+func TestChatJumpToBottomButtonAndCount(t *testing.T) {
+	tester, st := setupLongChat(t)
+	tester.Frame()
+
+	if tester.HasText("回到底部") {
+		t.Fatalf("jump button must hide at end, texts=%q", tester.Texts())
+	}
+
+	tester.Scroll(ui.Point{X: 800, Y: 420}, 0, -4000)
+	tester.Frame()
+	if !tester.HasText("回到底部") {
+		t.Fatalf("jump button missing after scrolling up, texts=%q", tester.Texts())
+	}
+	if got := countNodesContaining(tester, "条新消息"); got != 0 {
+		t.Fatalf("no new messages means no count, got %d", got)
+	}
+
+	st.UpsertMessage(appruntime.MessageSnapshot{
+		MessageID: "gm99", ConversationID: "conv-a", Direction: "incoming", Kind: "text",
+		Body: "新来到", Status: "sent", CreatedAt: time.Now().Add(time.Minute).Format(time.RFC3339),
+	})
+	tester.Frame()
+	if !tester.HasText("回到底部，1 条新消息") {
+		t.Fatalf("jump count missing, texts=%q", tester.Texts())
+	}
+
+	if err := tester.Click("回到底部，1 条新消息"); err != nil {
+		t.Fatalf("click jump: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if tester.HasText("回到底部") {
+		t.Fatalf("jump button must hide after scrolling to end, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatJumpCountIgnoresOlderHistory(t *testing.T) {
+	tester, st := setupLongChat(t)
+	tester.Frame()
+
+	tester.Scroll(ui.Point{X: 800, Y: 420}, 0, -4000)
+	tester.Frame()
+	if got := countNodesContaining(tester, "条新消息"); got != 0 {
+		t.Fatalf("no new messages means no count, got %d", got)
+	}
+
+	// 离开底部后合并更早历史：总数增大但不应计为新消息（ID 基线语义）。
+	base := time.Now().Add(-2 * time.Hour)
+	older := make([]appruntime.MessageSnapshot, 0, 20)
+	for i := 1; i <= 20; i++ {
+		older = append(older, appruntime.MessageSnapshot{
+			MessageID:      fmt.Sprintf("go%02d", i),
+			ConversationID: "conv-a",
+			Direction:      "incoming",
+			Kind:           "text",
+			Body:           fmt.Sprintf("更早消息 %02d", i),
+			Status:         "sent",
+			CreatedAt:      base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+		})
+	}
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a", OlderMessages: older})
+	tester.Frame()
+	if got := countNodesContaining(tester, "条新消息"); got != 0 {
+		t.Fatalf("older history must not count as new, got %d", got)
+	}
+
+	st.UpsertMessage(appruntime.MessageSnapshot{
+		MessageID: "gm99", ConversationID: "conv-a", Direction: "incoming", Kind: "text",
+		Body: "新来到", Status: "sent", CreatedAt: time.Now().Add(time.Minute).Format(time.RFC3339),
+	})
+	tester.Frame()
+	if !tester.HasText("回到底部，1 条新消息") {
+		t.Fatalf("new message after older merge must count 1, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatRepeatHitClickRescrollsToHighlight(t *testing.T) {
+	tester, st := setupLongChat(t)
+	tester.Frame()
+
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a", HighlightMessageID: "gm10"})
+	tester.Frame()
+
+	if err := tester.Click("回到底部"); err != nil {
+		t.Fatalf("click jump at end: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("回到底部") {
+		t.Fatalf("list must be back at end, texts=%q", tester.Texts())
+	}
+
+	if err := tester.Click("搜索"); err != nil {
+		t.Fatalf("click search toggle: %v", err)
+	}
+	if err := tester.Focus("搜索当前会话的消息"); err != nil {
+		t.Fatalf("search input not focusable: %v", err)
+	}
+	tester.Type("10")
+	tester.Frame()
+	hit := appruntime.MessageSearchHitSnapshot{
+		Message: appruntime.MessageSnapshot{
+			MessageID: "gm10", ConversationID: "conv-a", Direction: "outgoing",
+			Kind: "text", Body: "长消息 10", Status: "sent", CreatedAt: time.Now().Format(time.RFC3339),
+		},
+		Cursor: "cur-gm10",
+	}
+	NotifySearchResult("conv-a", "10", []appruntime.MessageSearchHitSnapshot{hit}, nil)
+	tester.Frame()
+	if err := tester.Click("长消息 10"); err != nil {
+		t.Fatalf("click hit: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("回到底部") {
+		t.Fatalf("repeat hit click must scroll back to highlight (list away from end), texts=%q", tester.Texts())
+	}
+}
+
+func TestChatAnchoredShowsJumpAndCallsLatest(t *testing.T) {
+	st := resetWorkbench(t, chatSnapshot())
+	SetSelectedConversationID("conv-a")
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a", Anchored: true})
+	jumps := 0
+	SetHooks(Hooks{OnJumpLatest: func() { jumps++ }})
+	defer SetHooks(Hooks{})
+
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if !tester.HasText("回到底部") {
+		t.Fatalf("anchored window must show jump button, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("回到底部"); err != nil {
+		t.Fatalf("click anchored jump: %v", err)
+	}
+	if jumps != 1 {
+		t.Fatalf("OnJumpLatest calls = %d, want 1", jumps)
+	}
+}
+
+func TestChatAnchoredJumpReloadScrollsToEnd(t *testing.T) {
+	tester, st := setupLongChat(t)
+	tester.Frame()
+
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a", Anchored: true})
+	tester.Frame()
+	if !tester.HasText("回到底部") {
+		t.Fatalf("anchored mid list must show jump button, texts=%q", tester.Texts())
+	}
+
+	tester.Scroll(ui.Point{X: 800, Y: 420}, 0, -4000)
+	tester.Frame()
+
+	SetHooks(Hooks{OnJumpLatest: func() {
+		// 壳 ReloadLatest 同步生效：窗口回到最新页（无锚定/高亮）。
+		st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a"})
+	}})
+	defer SetHooks(Hooks{})
+
+	if err := tester.Click("回到底部"); err != nil {
+		t.Fatalf("click anchored jump: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+
+	if tester.HasText("回到底部") {
+		t.Fatalf("after reload the list must return to end and hide jump button, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatHighlightedBubbleDrawsBorder(t *testing.T) {
+	sn := appruntime.BootstrapSnapshot{
+		LocalDeviceName: "本机",
+		Conversations: []appruntime.ConversationSnapshot{
+			{ConversationID: "conv-a", PeerDeviceID: "peer-1", PeerDeviceName: "办公室副机", Name: "项目 A"},
+		},
+		Messages: []appruntime.MessageSnapshot{
+			{MessageID: "m1", ConversationID: "conv-a", Direction: "incoming", Kind: "text", Body: "高亮目标", Status: "sent", CreatedAt: time.Now().Format(time.RFC3339)},
+		},
+	}
+	st := resetWorkbench(t, sn)
+	SetSelectedConversationID("conv-a")
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a", HighlightMessageID: "m1"})
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	// 只统计聊天区域（排除侧栏会话预览与右下发送按钮）内的青色像素：
+	// 入站气泡白底，命中态沿气泡描边一周约数百个青色像素，普通态为零。
+	countChatTeal := func() int {
+		img := tester.Image()
+		teal := 0
+		for y := 46; y < 400; y++ {
+			for x := 340; x < 1360; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				if r>>8 < 60 && g>>8 > 90 && g>>8 < 150 && b>>8 > 80 && b>>8 < 140 {
+					teal++
+				}
+			}
+		}
+		return teal
+	}
+	items := chatItemsSource(st)()
+	if len(items) != 1 || !items[0].Highlighted {
+		t.Fatalf("source items = %+v, want highlighted m1", items)
+	}
+	highlightTeal := countChatTeal()
+	if highlightTeal < 200 {
+		t.Fatalf("highlighted bubble border teal pixels = %d, want >= 200", highlightTeal)
+	}
+
+	st.SetChatWindow(store.ChatWindow{ConversationID: "conv-a"})
+	tester.Frame()
+	if plainTeal := countChatTeal(); plainTeal > highlightTeal/4 {
+		t.Fatalf("plain bubble teal pixels = %d, highlight = %d (border must vanish)", plainTeal, highlightTeal)
 	}
 }

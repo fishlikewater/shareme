@@ -20,6 +20,9 @@ func SelectedConversationIDSignal() *ui.Signal[string] { return selectedConversa
 // selectSessionByID 置选中信号并交给壳（壳负责异步标记已读）；
 // 切换会话时清空上一个会话残留的发送/命令错误提示。
 func selectSessionByID(id string) {
+	if selectedConversationID.Get() != id {
+		ResetChatSearchOnSwitch()
+	}
 	selectedConversationID.Set(id)
 	composerError.Set("")
 	chatCommandError.Set("")

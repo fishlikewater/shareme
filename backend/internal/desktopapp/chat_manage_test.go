@@ -110,3 +110,100 @@ func TestDeleteChatMessageSkipsEmptyID(t *testing.T) {
 		t.Fatalf("empty id must not touch snapshot: %d", got)
 	}
 }
+
+func TestDeleteChatMessagesSuccessRemovesAndUpserts(t *testing.T) {
+	st := deleteTestStore()
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID: "c1",
+		OlderMessages: []appruntime.MessageSnapshot{
+			histMsg("m1", "c1", 1),
+			histMsg("m2", "c1", 2),
+			histMsg("m3", "c1", 3),
+		},
+		HighlightMessageID: "m2",
+	})
+	history := newChatHistory(st, nil, nil)
+	var gotConv string
+	var gotIDs []string
+	results := make(chan error, 1)
+	deleteChatMessages(st, history,
+		func(conversationID string, messageIDs []string) (appruntime.ConversationSnapshot, error) {
+			gotConv, gotIDs = conversationID, messageIDs
+			return appruntime.ConversationSnapshot{ConversationID: conversationID, Name: "更新后"}, nil
+		},
+		func(_ string, err error) { results <- err },
+		"c1", []string{"m1", "m2"},
+	)
+	if err := <-results; err != nil {
+		t.Fatalf("notify err = %v", err)
+	}
+	if gotConv != "c1" || len(gotIDs) != 2 || gotIDs[0] != "m1" || gotIDs[1] != "m2" {
+		t.Fatalf("remove call = (%q, %v)", gotConv, gotIDs)
+	}
+	waitUntil(t, "messages removed from snapshot", func() bool {
+		for _, message := range st.Snapshot().Messages {
+			if message.MessageID == "m1" || message.MessageID == "m2" {
+				return false
+			}
+		}
+		return true
+	})
+	w := st.ChatWindow()
+	if len(w.OlderMessages) != 1 || w.OlderMessages[0].MessageID != "m3" {
+		t.Fatalf("window older = %+v", w.OlderMessages)
+	}
+	if w.HighlightMessageID != "" {
+		t.Fatalf("removed highlight must clear, got %q", w.HighlightMessageID)
+	}
+	conversations := st.Snapshot().Conversations
+	if len(conversations) != 1 || conversations[0].Name != "更新后" {
+		t.Fatalf("conversation not upserted: %+v", conversations)
+	}
+}
+
+func TestDeleteChatMessagesFailureKeepsMessages(t *testing.T) {
+	st := deleteTestStore()
+	results := make(chan error, 1)
+	deleteChatMessages(st, nil,
+		func(string, []string) (appruntime.ConversationSnapshot, error) {
+			return appruntime.ConversationSnapshot{}, errors.New("boom")
+		},
+		func(_ string, err error) { results <- err },
+		"c1", []string{"m1"},
+	)
+	if err := <-results; err == nil {
+		t.Fatalf("failure must notify error")
+	}
+	found := false
+	for _, message := range st.Snapshot().Messages {
+		if message.MessageID == "m1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("failed delete must keep message")
+	}
+}
+
+func TestDeleteChatMessagesSkipsEmptyInput(t *testing.T) {
+	called := int32(0)
+	deleteChatMessages(nil, nil,
+		func(string, []string) (appruntime.ConversationSnapshot, error) {
+			atomic.AddInt32(&called, 1)
+			return appruntime.ConversationSnapshot{}, nil
+		},
+		func(string, error) {},
+		"", []string{"m1"},
+	)
+	deleteChatMessages(nil, nil,
+		func(string, []string) (appruntime.ConversationSnapshot, error) {
+			atomic.AddInt32(&called, 1)
+			return appruntime.ConversationSnapshot{}, nil
+		},
+		func(string, error) {},
+		"c1", nil,
+	)
+	if atomic.LoadInt32(&called) != 0 {
+		t.Fatalf("empty input must not call remove")
+	}
+}

@@ -557,11 +557,11 @@ func TestChatBubbleCopyWritesClipboardAndShowsTip(t *testing.T) {
 func TestChatBubbleDeleteInvokesHookAndClearsError(t *testing.T) {
 	tester, st := setupChat(t)
 	deleted := make([]string, 0, 1)
-	SetHooks(Hooks{OnDeleteMessage: func(messageID string) { deleted = append(deleted, messageID) }})
+	SetHooks(Hooks{OnDeleteMessage: func(_, messageID string) { deleted = append(deleted, messageID) }})
 	defer SetHooks(Hooks{})
 
 	// 先放一条失败行，触发删除时清空
-	NotifyDeleteResult("m1", errors.New("boom"))
+	NotifyDeleteResult("conv-a", errors.New("boom"))
 	tester.Frame()
 	if !tester.HasText("删除消息失败") {
 		t.Fatalf("delete error line missing, texts=%q", tester.Texts())
@@ -588,12 +588,12 @@ func TestChatBubbleDeleteInvokesHookAndClearsError(t *testing.T) {
 func TestChatDeleteFailureShowsErrorLine(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	NotifyDeleteResult("m2", errors.New("disk gone"))
+	NotifyDeleteResult("conv-a", errors.New("disk gone"))
 	tester.Frame()
 	if !tester.HasText("删除消息失败") {
 		t.Fatalf("failure notify must show error line, texts=%q", tester.Texts())
 	}
-	NotifyDeleteResult("m2", nil)
+	NotifyDeleteResult("conv-a", nil)
 	tester.Frame()
 	if tester.HasText("删除消息失败") {
 		t.Fatalf("success notify must clear error line, texts=%q", tester.Texts())
@@ -603,7 +603,7 @@ func TestChatDeleteFailureShowsErrorLine(t *testing.T) {
 func TestFileCardDeleteButtons(t *testing.T) {
 	tester := setupFileChat(t)
 	deleted := make([]string, 0, 1)
-	SetHooks(Hooks{OnDeleteMessage: func(messageID string) { deleted = append(deleted, messageID) }})
+	SetHooks(Hooks{OnDeleteMessage: func(_, messageID string) { deleted = append(deleted, messageID) }})
 	defer SetHooks(Hooks{})
 
 	// 文件卡：5 张可删（mf1/mf2/mf3/mf4/mf6）+ 文本气泡 1 = 6 个「删除」；缺失卡 2 个「清除」
@@ -686,7 +686,7 @@ func TestUnreadDividerRendering(t *testing.T) {
 func TestChatCommandErrorClearsOnConversationSwitch(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	NotifyDeleteResult("m1", errors.New("boom"))
+	NotifyDeleteResult("conv-a", errors.New("boom"))
 	tester.Frame()
 	if !tester.HasText("删除消息失败") {
 		t.Fatalf("delete error line missing, texts=%q", tester.Texts())
@@ -847,6 +847,45 @@ func TestChatRepeatHitClickRescrollsToHighlight(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText("回到底部") {
 		t.Fatalf("repeat hit click must scroll back to highlight (list away from end), texts=%q", tester.Texts())
+	}
+}
+
+func TestNotifyDeleteResultsGatedByConversation(t *testing.T) {
+	resetWorkbench(t, chatSnapshot())
+	SetSelectedConversationID("conv-a")
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	NotifyDeleteResult("conv-b", errors.New("x"))
+	tester.Frame()
+	if tester.HasText("删除消息失败") {
+		t.Fatalf("foreign delete error must be ignored, texts=%q", tester.Texts())
+	}
+	NotifyDeleteResult("conv-a", errors.New("x"))
+	tester.Frame()
+	if !tester.HasText("删除消息失败") {
+		t.Fatalf("current conversation delete error missing, texts=%q", tester.Texts())
+	}
+	NotifyDeleteResult("conv-a", nil)
+	tester.Frame()
+	if tester.HasText("删除消息失败") {
+		t.Fatalf("success must clear error line, texts=%q", tester.Texts())
+	}
+
+	NotifyBulkDeleteResult("conv-b", errors.New("x"))
+	tester.Frame()
+	if tester.HasText("批量删除消息失败") {
+		t.Fatalf("foreign bulk delete error must be ignored, texts=%q", tester.Texts())
+	}
+	NotifyBulkDeleteResult("conv-a", errors.New("x"))
+	tester.Frame()
+	if !tester.HasText("批量删除消息失败") {
+		t.Fatalf("current conversation bulk error missing, texts=%q", tester.Texts())
+	}
+	NotifyBulkDeleteResult("conv-a", nil)
+	tester.Frame()
+	if tester.HasText("批量删除消息失败") {
+		t.Fatalf("bulk success must clear error line, texts=%q", tester.Texts())
 	}
 }
 

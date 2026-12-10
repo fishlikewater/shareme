@@ -14,10 +14,12 @@ type Hooks struct {
 	OnSelectConversation func(conversationID string)
 	OnLoadOlder          func()
 	OnSendText           func(conversationID, body string)
-	OnDeleteMessage      func(messageID string)
+	OnDeleteMessage      func(conversationID, messageID string)
 	OnSearchText         func(conversationID, query string)
 	OnSelectSearchHit    func(hit appruntime.MessageSearchHitSnapshot)
 	OnJumpLatest         func()
+	OnDeleteMessages     func(conversationID string, messageIDs []string)
+	OnRenameConversation func(conversationID, name string)
 }
 
 var viewHooks Hooks

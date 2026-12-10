@@ -21,7 +21,7 @@ func SelectedConversationIDSignal() *ui.Signal[string] { return selectedConversa
 // 切换会话时清空上一个会话残留的发送/命令错误提示。
 func selectSessionByID(id string) {
 	if selectedConversationID.Get() != id {
-		ResetChatSearchOnSwitch()
+		ResetChatSessionOnSwitch()
 	}
 	selectedConversationID.Set(id)
 	composerError.Set("")

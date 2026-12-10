@@ -55,11 +55,17 @@ func resetChatSearch() {
 	setSearchHits(nil)
 }
 
-// ResetChatSearchOnSwitch 在会话切换时关闭并复位搜索，避免上一会话的
-// 命中残留（陈旧命中点击也会被跳转会话守卫拒绝）。
-func ResetChatSearchOnSwitch() {
+// ResetChatSessionOnSwitch 在会话切换时复位全部聊天辅助状态：关闭并
+// 清空搜索（避免上一会话命中残留），退出批量管理，关闭重命名与图片
+// 查看器对话框。
+func ResetChatSessionOnSwitch() {
 	searchOpen.Set(false)
 	resetChatSearch()
+	exitSelectionMode()
+	renameOpen.Set(false)
+	renameBusy.Set(false)
+	renameError.Set("")
+	closeImageViewer()
 }
 
 // NotifySearchResult 应用防抖搜索结果：仅当面板打开、查询一致且发起会话

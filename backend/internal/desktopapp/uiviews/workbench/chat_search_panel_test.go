@@ -11,7 +11,7 @@ import (
 func TestChatSearchPanelFlow(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	if !tester.HasText("聊天（文本/文件/搜索/管理）") {
+	if !tester.HasText("聊天（文本/文件/搜索/管理/重命名）") {
 		t.Fatalf("header hint missing, texts=%q", tester.Texts())
 	}
 

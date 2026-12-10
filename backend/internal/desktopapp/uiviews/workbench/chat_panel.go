@@ -46,10 +46,26 @@ func ComposerSendingSignal() *ui.Signal[bool] { return composerSending }
 
 func ChatCommandErrorSignal() *ui.Signal[string] { return chatCommandError }
 
-// NotifyDeleteResult 更新删除结果行：失败显示「删除消息失败」，成功清空。
-func NotifyDeleteResult(_ string, err error) {
+// NotifyDeleteResult 更新删除结果行：仅发起会话仍为当前窗口时生效，
+// 失败显示「删除消息失败」，成功清空（对齐 NotifySendResult 的会话门控）。
+func NotifyDeleteResult(conversationID string, err error) {
+	if selectedConversationID.Get() != conversationID {
+		return
+	}
 	if err != nil {
 		chatCommandError.Set("删除消息失败")
+		return
+	}
+	chatCommandError.Set("")
+}
+
+// NotifyBulkDeleteResult 批量删除结果：仅当前会话显示失败行。
+func NotifyBulkDeleteResult(conversationID string, err error) {
+	if selectedConversationID.Get() != conversationID {
+		return
+	}
+	if err != nil {
+		chatCommandError.Set("批量删除消息失败")
 		return
 	}
 	chatCommandError.Set("")
@@ -100,7 +116,34 @@ func chatPanel() {
 								return "搜索"
 							}).Style(s.FontSize(10), s.TextColor(secondaryColor))
 						})
-					ui.Text("聊天（文本/文件/搜索/管理）").
+					ui.Show(func() bool {
+						st.Version().Get()
+						window := st.ChatWindow()
+						return window.ConversationID != "" &&
+							len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)) > 0
+					}, func() {
+						ui.ButtonBase().
+							OnClick(toggleSelectionMode).
+							Children(func() {
+								ui.Text(func() string {
+									if selectionMode.Get() {
+										return "退出批量管理"
+									}
+									return "批量管理"
+								}).Style(s.FontSize(10), s.TextColor(secondaryColor))
+							})
+					})
+					ui.Show(func() bool {
+						st.Version().Get()
+						return st.ChatWindow().ConversationID != ""
+					}, func() {
+						ui.ButtonBase().
+							OnClick(func() { openRenameDialog(st) }).
+							Children(func() {
+								ui.Text("重命名").Style(s.FontSize(10), s.TextColor(secondaryColor))
+							})
+					})
+					ui.Text("聊天（文本/文件/搜索/管理/重命名）").
 						Style(s.FontSize(10), s.TextColor(mutedColor))
 				})
 			ui.Show(searchOpen, chatSearchPanel)
@@ -148,6 +191,9 @@ func chatPanel() {
 				ui.Text("还没有消息，先发一条试试看。").
 					Style(s.FontSize(11), s.TextColor(mutedColor), s.Padding(8))
 			})
+			ui.Show(func() bool { return selectionMode.Get() }, func() {
+				selectionToolbar(st)
+			})
 			ui.Text(func() string {
 				return composerError.Get()
 			}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
@@ -157,6 +203,9 @@ func chatPanel() {
 			chatComposer()
 		})
 	installChatNavWatches(st)
+	deleteSelectedConfirm()
+	renameDialog(st)
+	imageViewerDialog()
 }
 
 // unreadDividerKind 是列表中的未读分隔线伪行；不参与消息模型。
@@ -263,15 +312,32 @@ func jumpChatToBottom(st *store.Store) {
 	}
 }
 
+// chatReturnSuperseded 报告回底等待是否已被后发的搜索跳转取代
+// （跳转已落定：锚定+高亮且不在加载中）。
+func chatReturnSuperseded(window store.ChatWindow) bool {
+	return window.Anchored && !window.Loading && window.HighlightMessageID != ""
+}
+
 // startChatReturnLoop 在点击回底后的逐帧检查：重载完成前保持等待，
 // 完成后再把列表滚到尾部并重试到真的到达底部（重载当帧行数可能未重建）。
+// chatReturnLoopActive 报告回底帧循环是否仍在运行（测试可观测）。
+var chatReturnLoopActive bool
+
 func startChatReturnLoop(st *store.Store) {
 	tries := 0
+	chatReturnLoopActive = true
 	ui.OnFrame(func(ui.Frame) bool {
 		if !chatReturnPending {
+			chatReturnLoopActive = false
 			return false
 		}
 		window := st.ChatWindow()
+		if chatReturnSuperseded(window) {
+			// 搜索跳转取代了回底意图，停止等待。
+			chatReturnPending = false
+			chatReturnLoopActive = false
+			return false
+		}
 		if window.Loading || window.Anchored || window.HighlightMessageID != "" {
 			return true
 		}
@@ -281,6 +347,7 @@ func startChatReturnLoop(st *store.Store) {
 			return true
 		}
 		chatReturnPending = false
+		chatReturnLoopActive = false
 		return false
 	})
 }
@@ -345,6 +412,12 @@ func resetChatAssistState() {
 	chatTailMessageID.Set("")
 	chatJumpRev.Set(0)
 	chatReturnPending = false
+	exitSelectionMode()
+	renameOpen.Set(false)
+	renameBusy.Set(false)
+	renameError.Set("")
+	renameDraft.Set("")
+	closeImageViewer()
 }
 
 // selectedSessionStatusColor 返回选中会话对端的头部状态点颜色（与会话行同源）。
@@ -438,7 +511,7 @@ func copyMessageBody(message ChatMessage) {
 func deleteMessage(message ChatMessage) {
 	chatCommandError.Set("")
 	if viewHooks.OnDeleteMessage != nil {
-		viewHooks.OnDeleteMessage(message.MessageID)
+		viewHooks.OnDeleteMessage(message.ConversationID, message.MessageID)
 	}
 }
 
@@ -502,6 +575,9 @@ func fileMessageCard(message ChatMessage) {
 			}()),
 		).
 		Children(func() {
+			ui.Show(func() bool { return selectionMode.Get() }, func() {
+				chatSelectToggle(message)
+			})
 			ui.Column().
 				Style(s.Width(340), s.Gap(4),
 					s.PaddingX(12), s.PaddingY(8), s.Radius(10),
@@ -516,20 +592,30 @@ func fileMessageCard(message ChatMessage) {
 							ui.Text(fileDirectionLabel(message.Direction)).
 								Style(s.FontSize(9), s.TextColor(mutedColor))
 							ui.Box().Style(s.Grow(1))
-							ui.ButtonBase().
-								OnClick(func() { deleteMessage(message) }).
-								Children(func() {
-									label := "删除"
-									if fileRemoved {
-										label = "清除"
-									}
-									ui.Text(label).Style(s.FontSize(9), s.TextColor(secondaryColor))
-								})
+							ui.Show(func() bool { return !selectionMode.Get() }, func() {
+								ui.ButtonBase().
+									OnClick(func() { deleteMessage(message) }).
+									Children(func() {
+										label := "删除"
+										if fileRemoved {
+											label = "清除"
+										}
+										ui.Text(label).Style(s.FontSize(9), s.TextColor(secondaryColor))
+									})
+							})
 							ui.Text(FormatChatTime(message.CreatedAt)).
 								Style(s.FontSize(9), s.TextColor(mutedColor))
 						})
 					ui.Text(chatMessageLabelText(message)).
 						Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+					ui.Show(func() bool { return imageViewerAvailable(message) }, func() {
+						ui.ButtonBase().
+							OnClick(func() { openImageViewer(message) }).
+							Style(s.PaddingX(8), s.PaddingY(3), s.Radius(6), s.Background(navActiveBg)).
+							Children(func() {
+								ui.Text("查看原图").Style(s.FontSize(9), s.TextColor(secondaryColor))
+							})
+					})
 					if fileRemoved {
 						ui.Text("文件已移除").
 							Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
@@ -596,6 +682,9 @@ func chatBubbleRow(message ChatMessage) {
 			}()),
 		).
 		Children(func() {
+			ui.Show(func() bool { return selectionMode.Get() }, func() {
+				chatSelectToggle(message)
+			})
 			ui.Column().
 				Style(s.Gap(2),
 					s.PaddingX(10), s.PaddingY(6), s.Radius(10),
@@ -630,7 +719,9 @@ func chatBubbleRow(message ChatMessage) {
 						}
 						return mutedColor
 					}))
-					bubbleActions(message, outgoing)
+					ui.Show(func() bool { return !selectionMode.Get() }, func() {
+						bubbleActions(message, outgoing)
+					})
 				})
 		})
 }

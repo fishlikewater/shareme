@@ -59,12 +59,30 @@ func (s *mygoShell) setup() {
 				})
 			}, conversationID, body)
 		},
-		OnDeleteMessage: func(messageID string) {
-			deleteChatMessage(store.Default(), s.desktopApp.RemoveMessage, func(messageID string, err error) {
+		OnDeleteMessage: func(conversationID, messageID string) {
+			deleteChatMessage(store.Default(), s.desktopApp.RemoveMessage, func(_ string, err error) {
 				s.win.Update(func() {
-					workbench.NotifyDeleteResult(messageID, err)
+					workbench.NotifyDeleteResult(conversationID, err)
 				})
 			}, messageID)
+		},
+		OnDeleteMessages: func(conversationID string, messageIDs []string) {
+			deleteChatMessages(store.Default(), history, s.desktopApp.RemoveMessages, func(conversationID string, err error) {
+				s.win.Update(func() {
+					workbench.NotifyBulkDeleteResult(conversationID, err)
+				})
+			}, conversationID, messageIDs)
+		},
+		OnRenameConversation: func(conversationID, name string) {
+			go func() {
+				updated, err := s.desktopApp.SetConversationName(conversationID, name)
+				if err != nil {
+					log.Printf("rename conversation %s: %v", conversationID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyRenameResult(conversationID, updated, err)
+				})
+			}()
 		},
 		OnSearchText: func(conversationID, query string) {
 			searcher.Search(s.desktopApp.SearchMessages, func(conversationID, query string, hits []appruntime.MessageSearchHitSnapshot, err error) {

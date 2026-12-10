@@ -425,3 +425,44 @@ func TestChatHistoryJumpDropsInflightReload(t *testing.T) {
 		t.Fatalf("inflight reload overwrote newer jump: %+v", w)
 	}
 }
+
+func TestChatHistoryRemoveMessagesFiltersWindow(t *testing.T) {
+	st := store.New()
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID: "c1",
+		OlderMessages: []appruntime.MessageSnapshot{
+			histMsg("m1", "c1", 1),
+			histMsg("m2", "c1", 2),
+			histMsg("m3", "c1", 3),
+		},
+		Anchored:           true,
+		HighlightMessageID: "m2",
+	})
+	history := newChatHistory(st, nil, nil)
+
+	history.RemoveMessages([]string{"m2"})
+	w := st.ChatWindow()
+	if len(w.OlderMessages) != 2 || w.OlderMessages[0].MessageID != "m1" || w.OlderMessages[1].MessageID != "m3" {
+		t.Fatalf("window older = %+v", w.OlderMessages)
+	}
+	if w.HighlightMessageID != "" {
+		t.Fatalf("removed highlight must clear, got %q", w.HighlightMessageID)
+	}
+	if !w.Anchored {
+		t.Fatalf("anchored must keep on unrelated filter")
+	}
+
+	st.SetChatWindow(store.ChatWindow{
+		ConversationID:     "c1",
+		OlderMessages:      []appruntime.MessageSnapshot{histMsg("m9", "c1", 9)},
+		HighlightMessageID: "m9",
+	})
+	history.RemoveMessages([]string{"m1"})
+	if got := st.ChatWindow().HighlightMessageID; got != "m9" {
+		t.Fatalf("unremoved highlight must keep, got %q", got)
+	}
+	history.RemoveMessages(nil)
+	if len(st.ChatWindow().OlderMessages) != 1 {
+		t.Fatalf("empty ids must no-op")
+	}
+}

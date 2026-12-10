@@ -179,6 +179,34 @@ func (h *chatHistory) JumpToMessage(hit appruntime.MessageSearchHitSnapshot) {
 	}()
 }
 
+// RemoveMessages 从聊天窗口移除给定消息（批量删除回写）；高亮消息被删时
+// 清空高亮，锚定状态保留（窗口仍为跳转页）。
+func (h *chatHistory) RemoveMessages(messageIDs []string) {
+	if len(messageIDs) == 0 {
+		return
+	}
+	removed := make(map[string]bool, len(messageIDs))
+	for _, messageID := range messageIDs {
+		removed[messageID] = true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	window := h.st.ChatWindow()
+	if len(window.OlderMessages) > 0 {
+		older := make([]appruntime.MessageSnapshot, 0, len(window.OlderMessages))
+		for _, message := range window.OlderMessages {
+			if !removed[message.MessageID] {
+				older = append(older, message)
+			}
+		}
+		window.OlderMessages = older
+	}
+	if removed[window.HighlightMessageID] {
+		window.HighlightMessageID = ""
+	}
+	h.st.SetChatWindow(window)
+}
+
 // mergeOlderMessages 对齐 v3：已有消息优先，新增去重后按时间排序。
 func mergeOlderMessages(current, incoming []appruntime.MessageSnapshot) []appruntime.MessageSnapshot {
 	byID := make(map[string]appruntime.MessageSnapshot, len(current)+len(incoming))

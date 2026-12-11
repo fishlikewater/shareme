@@ -55,10 +55,10 @@
 
 桌面壳启动失败不会静默退出：
 
-- WebView2 初始化失败（运行时缺失、用户数据目录不可读写）或本地服务启动失败（19090/19091/19092/52400 端口被占用、数据目录不可用）时，Windows 会弹出「shareme 启动失败」原生对话框，包含失败原因、排查提示与诊断日志路径；关闭对话框后进程退出。
+- 原生窗口初始化失败（用户数据目录不可读写、Linux 缺少 GTK 4.14+）或本地服务启动失败（19090/19091/19092/52350/52400 端口被占用、数据目录不可用）时，Windows 会弹出「shareme 启动失败」原生对话框，包含失败原因、排查提示与诊断日志路径；关闭对话框后进程退出。
 - 诊断日志追加写入 `%LOCALAPPDATA%\shareme\logs\desktop.log`；macOS/Linux 写入用户缓存目录下的 `shareme/logs/desktop.log`，缓存目录不可用时回退系统临时目录的 `shareme-desktop.log`。
 - 已有实例运行时再次双击不会重复启动：第二个进程立即退出，已有实例的工作台窗口显示并前置。
-- Windows 依赖 Microsoft Edge WebView2 Runtime；WebView2 用户数据固定在 `%LOCALAPPDATA%\shareme\webview2`，不写入漫游目录。
+- 原生版不依赖任何浏览器运行时：Windows 不再需要 WebView2，旧 Wails 版本遗留的 `%LOCALAPPDATA%\shareme\webview2` 目录已不再使用，可以删除。Linux 二进制链接 GTK4，缺少 GTK 4.14+（Ubuntu 24.04+ 的软件包 `libgtk-4-1`）时会在启动阶段退出。
 
 ## macOS 局域网权限排查
 

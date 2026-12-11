@@ -172,8 +172,8 @@ func TestWorkbenchMainPaneShowsChatAfterSelect(t *testing.T) {
 	if !tester.HasText("还没有消息，先发一条试试看。") {
 		t.Fatalf("chat panel missing after select, texts=%q", tester.Texts())
 	}
-	if tester.HasText("面板待迁移（Phase 3.2–3.5）") {
-		t.Fatalf("legacy placeholder must be replaced by chat panel")
+	if tester.HasText("选择一个设备开始聊天") {
+		t.Fatalf("empty state must be replaced by chat panel")
 	}
 }
 

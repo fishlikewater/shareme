@@ -100,7 +100,7 @@ Package: shareme
 Version: $version
 Architecture: $arch
 Maintainer: shareme
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0
+Depends: libgtk-4-1
 Section: net
 Priority: optional
 Description: shareme 局域网消息与文件传输

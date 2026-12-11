@@ -11,8 +11,8 @@ func TestWorkbenchDefaultsToSessions(t *testing.T) {
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
 
-	if !tester.HasText("会话工作区") {
-		t.Fatalf("default main pane missing, texts=%q", tester.Texts())
+	if !tester.HasText("选择一个设备开始聊天") {
+		t.Fatalf("default main pane empty state missing, texts=%q", tester.Texts())
 	}
 	if !tester.HasText("共 1 个会话") {
 		t.Fatalf("default sessions panel header missing, texts=%q", tester.Texts())
@@ -31,8 +31,8 @@ func TestWorkbenchEntrySwitchChangesMainPane(t *testing.T) {
 	if !tester.HasText("已配对设备") || !tester.HasText("已配对 1 台") {
 		t.Fatalf("main pane not switched to devices, texts=%q", tester.Texts())
 	}
-	if tester.HasText("会话工作区") {
-		t.Fatalf("sessions main pane still shown, texts=%q", tester.Texts())
+	if tester.HasText("选择一个设备开始聊天") {
+		t.Fatalf("sessions empty state still shown, texts=%q", tester.Texts())
 	}
 
 	if err := tester.Click("设置"); err != nil {
@@ -109,18 +109,19 @@ func TestWorkbenchSidebarWidthReflectsCollapse(t *testing.T) {
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
 
-	expanded, ok := tester.Find("会话工作区")
-	if !ok || expanded.X < 300 {
-		t.Fatalf("expanded main pane X = %v (ok=%v), want >= 300", expanded.X, ok)
+	// 空态文案在主区居中：折叠侧栏后主区左移 280px，居中位置随之左移 140px。
+	expanded, ok := tester.Find("选择一个设备开始聊天")
+	if !ok {
+		t.Fatalf("empty state text missing, texts=%q", tester.Texts())
 	}
 
 	if err := tester.Click("«"); err != nil {
 		t.Fatalf("click collapse: %v", err)
 	}
 	tester.Frame()
-	collapsed, ok := tester.Find("会话工作区")
-	if !ok || collapsed.X > 150 {
-		t.Fatalf("collapsed main pane X = %v (ok=%v), want <= 150", collapsed.X, ok)
+	collapsed, ok := tester.Find("选择一个设备开始聊天")
+	if !ok || !(collapsed.X < expanded.X-100) {
+		t.Fatalf("collapsed empty state X = %v (expanded %v, ok=%v), want shift left", collapsed.X, expanded.X, ok)
 	}
 }
 

@@ -2,23 +2,20 @@
 .SYNOPSIS
   Build the shareme Windows installer with Inno Setup.
 .DESCRIPTION
-  Builds the desktop app, prepares the WebView2 Evergreen Bootstrapper, then
-  compiles the per-user installer into dist/installer.
+  Builds the native MyGo desktop app, then compiles the per-user installer
+  into dist/installer. The app is fully self-contained; no system browser
+  runtime is required on the target machine.
 .PARAMETER Platform
   Platform string passed to build-desktop.ps1 (default windows/amd64).
 .PARAMETER Version
   Installer/app version used in the output file name (default: git tag without
   the leading "v", GITHUB_REF_NAME fallback, then "dev").
-.PARAMETER SkipWebView2Bundle
-  Skip downloading/bundling the WebView2 bootstrapper; the installer will then
-  prompt the user to install the runtime manually.
 .EXAMPLE
   .\scripts\build-installer.ps1 -Version 0.1.0
 #>
 param(
     [string]$Platform = "windows/amd64",
-    [string]$Version = "",
-    [switch]$SkipWebView2Bundle
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,7 +38,6 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = Resolve-Version
 }
 $InstallerDir = "$ProjectDir/dist/installer"
-$CacheDir = "$InstallerDir/cache"
 $IssFile = "$ScriptDir/installer/shareme.iss"
 
 Write-Host "=== Building shareme installer $Version ($Platform) ==="
@@ -54,21 +50,6 @@ if ($LASTEXITCODE -ne 0) {
 $AppExe = "$ProjectDir/dist/bin/shareme.exe"
 if (-not (Test-Path $AppExe)) {
     throw "desktop build output not found: $AppExe"
-}
-
-New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
-
-if (-not $SkipWebView2Bundle) {
-    $Bootstrapper = Join-Path $CacheDir "MicrosoftEdgeWebView2Setup.exe"
-    if (-not (Test-Path $Bootstrapper)) {
-        Write-Host "=== Downloading WebView2 Evergreen Bootstrapper ==="
-        Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $Bootstrapper -UseBasicParsing
-    }
-    $signature = Get-AuthenticodeSignature $Bootstrapper
-    if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "Microsoft") {
-        Remove-Item -Force $Bootstrapper -ErrorAction SilentlyContinue
-        throw "WebView2 bootstrapper signature validation failed (status: $($signature.Status))"
-    }
 }
 
 $isccCandidates = @(
@@ -88,11 +69,7 @@ if (-not $iscc) {
 }
 
 Write-Host "=== Compiling installer with Inno Setup ==="
-$isccArgs = @("/DMyAppVersion=$Version")
-if ($SkipWebView2Bundle) {
-    $isccArgs += "/DSHAREME_SKIP_WEBVIEW2_BUNDLE=1"
-}
-$isccArgs += $IssFile
+$isccArgs = @("/DMyAppVersion=$Version", $IssFile)
 & $iscc @isccArgs
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compile failed (exit code $LASTEXITCODE)"

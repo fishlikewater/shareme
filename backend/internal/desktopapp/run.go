@@ -1,10 +1,7 @@
-//go:build mygo
-
 package desktopapp
 
 import (
 	"context"
-	"io/fs"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -12,10 +9,8 @@ import (
 
 var activeShellMygo atomic.Pointer[mygoShell]
 
-// Run starts the MyGo native desktop shell. The frontend assets are unused:
-// both windows draw native UI.
-func Run(assets fs.FS) error {
-	_ = assets
+// Run starts the MyGo native desktop shell.
+func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}

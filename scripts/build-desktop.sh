@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build shareme desktop app with Wails v3 for one platform.
+# Build shareme desktop app with the go.mod-locked mygo CLI for one platform.
 # Platforms: windows/amd64, windows/arm64, linux/amd64, linux/arm64,
 #            darwin/amd64, darwin/arm64, darwin/universal.
-# macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc signature)
-# and add the private_mac_apis tag so the WKWebView backing the floatball is
-# truly transparent (not suitable for Mac App Store distribution).
+# The compiled app lands in dist/bin; mygo's own packaging (installer/dmg/
+# archive) is skipped so the existing scripts keep naming compatibility.
+# macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc
+# signature) around the binary mygo compiled.
 
 PLATFORM="${1:-linux/amd64}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-FRONTEND_DIR="$PROJECT_DIR/frontend"
 BACKEND_DIR="$PROJECT_DIR/backend"
 DIST_DIR="$PROJECT_DIR/dist"
+MYGO_OUT="$DIST_DIR/mygo"
 
 echo "=== Building shareme desktop for $PLATFORM ==="
 
@@ -32,7 +33,7 @@ resolve_version() {
 }
 
 APP_VERSION="$(resolve_version)"
-VERSION_LDFLAG="-X shareme/backend/internal/buildinfo.Version=${APP_VERSION}"
+PLATFORM_DIR="${PLATFORM//\//-}"
 
 build_macos_icns() {
     local out="$1"
@@ -68,71 +69,37 @@ assemble_macos_app() {
     echo "=== Build complete: dist/bin/shareme.app ==="
 }
 
-if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
-    npm --prefix "$FRONTEND_DIR" ci
-fi
-npm --prefix "$FRONTEND_DIR" run build
-FRONTEND_INDEX="$BACKEND_DIR/cmd/shareme/frontend/dist/index.html"
-if [ ! -f "$FRONTEND_INDEX" ]; then
-    echo "Error: frontend build did not produce $FRONTEND_INDEX (check vite outDir)" >&2
-    exit 1
-fi
-
 mkdir -p "$DIST_DIR/bin"
 
+build_mygo() {
+    (
+        cd "$BACKEND_DIR"
+        MYGO_LDFLAGS="-X shareme/backend/internal/buildinfo.Version=${APP_VERSION}" \
+        GOTOOLCHAIN=auto \
+            go tool mygo build -platform "$PLATFORM" -skip-installer -skip-dmg -skip-notarize \
+            -version "$APP_VERSION" -o "$MYGO_OUT" ./cmd/shareme
+    )
+}
+
 case "$PLATFORM" in
-    windows/amd64)
-        (
-            cd "$BACKEND_DIR"
-            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
-                -o "$DIST_DIR/bin/shareme.exe" ./cmd/shareme
-        )
-        echo "=== Build complete: dist/bin/shareme.exe ==="
-        ;;
-    windows/arm64)
-        (
-            cd "$BACKEND_DIR"
-            GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui ${VERSION_LDFLAG}" \
-                -o "$DIST_DIR/bin/shareme.exe" ./cmd/shareme
-        )
+    windows/amd64|windows/arm64)
+        build_mygo
+        cp "$MYGO_OUT/$PLATFORM_DIR/shareme.exe" "$DIST_DIR/bin/shareme.exe"
         echo "=== Build complete: dist/bin/shareme.exe ==="
         ;;
     linux/amd64|linux/arm64)
-        arch="${PLATFORM##*/}"
-        (
-            cd "$BACKEND_DIR"
-            GOOS=linux GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production gtk3" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                -o "$DIST_DIR/bin/shareme" ./cmd/shareme
-        )
+        build_mygo
+        cp "$MYGO_OUT/$PLATFORM_DIR/shareme" "$DIST_DIR/bin/shareme"
+        chmod +x "$DIST_DIR/bin/shareme"
         echo "=== Build complete: dist/bin/shareme ==="
         ;;
     darwin/amd64|darwin/arm64)
-        arch="${PLATFORM##*/}"
-        mkdir -p "$DIST_DIR/bin"
-        (
-            cd "$BACKEND_DIR"
-            GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                go build -tags "wails3 production private_mac_apis" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
-        )
-        assemble_macos_app "$DIST_DIR/bin/shareme-darwin-${arch}"
+        build_mygo
+        assemble_macos_app "$MYGO_OUT/$PLATFORM_DIR/shareme.app/Contents/MacOS/shareme"
         ;;
     darwin/universal)
-        mkdir -p "$DIST_DIR/bin"
-        for arch in amd64 arm64; do
-            (
-                cd "$BACKEND_DIR"
-                GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 GOTOOLCHAIN=auto \
-                    go build -tags "wails3 production private_mac_apis" -trimpath -ldflags "-w -s ${VERSION_LDFLAG}" \
-                    -o "$DIST_DIR/bin/shareme-darwin-${arch}" ./cmd/shareme
-            )
-        done
-        lipo -create -output "$DIST_DIR/bin/shareme-darwin-universal" \
-            "$DIST_DIR/bin/shareme-darwin-amd64" "$DIST_DIR/bin/shareme-darwin-arm64"
-        assemble_macos_app "$DIST_DIR/bin/shareme-darwin-universal"
+        build_mygo
+        assemble_macos_app "$MYGO_OUT/$PLATFORM_DIR/shareme.app/Contents/MacOS/shareme"
         ;;
     *)
         echo "Unsupported platform: $PLATFORM" >&2

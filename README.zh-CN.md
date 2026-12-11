@@ -10,7 +10,7 @@ shareme 是一个局域网点对点消息与文件传输桌面应用：同一网
 - 双向确认的配对流程，短码 2 分钟有效
 - 文字消息与文件传输，大文件支持本地磁盘直读的极速发送
 - 在线更新：从 GitHub Releases 检查新版本，应用内下载并校验 SHA256，确认后自动替换安装并重启（仅桌面版）
-- Wails v3 桌面壳：常驻浮球 + IM 工作台，不依赖手动打开本地网页
+- Go 原生桌面壳（[mygo](https://github.com/egoist/mygo)）：常驻浮球 + IM 工作台，界面原生渲染，不依赖 WebView 或内置浏览器运行时
 - 工作台左侧列表栏可折叠为图标导航条，状态本地记忆
 - 配置与运行数据统一收敛到用户目录下的 `.shareme`
 
@@ -23,7 +23,7 @@ shareme 是一个局域网点对点消息与文件传输桌面应用：同一网
 
 ## 快速开始
 
-要求：Go 1.27.x、Node.js 22、Git；Windows 需要 WebView2 Runtime，macOS 需要 Xcode Command Line Tools，Linux 需要 GTK3/WebKitGTK 开发包。
+要求：Go 1.27.x、Git；Windows 产物自包含，macOS 需要 Xcode Command Line Tools，Linux 需要 GTK4 开发包（GTK 4.14+）。
 
 ```powershell
 # Windows：构建桌面应用 → dist\bin\shareme.exe
@@ -39,22 +39,19 @@ bash ./scripts/build-desktop.sh linux/amd64
 验证：
 
 ```bash
-cd frontend && npm test && npm run build
-cd ../backend && go test -count=1 ./...
+cd backend && go test -count=1 ./...
 ```
 
 安装包、统一打包与 GitHub 发布流程见[构建与发布](docs/build-and-release.zh-CN.md)。
 
 ## 技术栈
 
-- 后端：Go 1.27、Wails v3、SQLite
-- 前端：React 18、TypeScript、Vite、Vitest、Testing Library
-- 桌面：Wails v3 浮球 + 工作台（Windows 使用 WebView2，Linux 使用 GTK3）
+- 后端：Go 1.27、SQLite
+- 桌面：mygo Go 原生 UI（浮球 + 工作台；Linux 使用 GTK4，macOS 使用 Cocoa/AppKit，Windows 使用 Win32）
 
 ## 仓库结构
 
-- `backend/`：Go 桌面宿主、运行时核心与 SQLite 存储
-- `frontend/`：React 工作台与浮球页面
+- `backend/`：Go 桌面宿主、mygo 原生 UI、运行时核心与 SQLite 存储
 - `scripts/`：桌面与安装包构建、ioc 生成脚本
 - `docs/`：构建发布、运行排查、发现配对与局域网 API 文档
 - `.github/workflows/`：GitHub Actions 多平台发布

@@ -9,18 +9,16 @@ This document covers environment setup, per-platform desktop builds, the Windows
 Common dependencies:
 
 - Go: `Go 1.27.x` matching [backend/go.mod](../backend/go.mod); older Go versions fetch the toolchain automatically via `GOTOOLCHAIN=auto` in the build scripts
-- Node.js 22 and npm: to install frontend dependencies and build `dist`
 - Git
-
-The desktop shell is built directly with `go build -tags "wails3 production"` (append the `gtk3` tag on Linux) and does not depend on the Wails CLI; the build scripts themselves do not require a globally installed `wails` command.
+- No Node.js/npm and no global `wails` command: the desktop shell is a pure Go UI built with the mygo CLI pinned in `backend/go.mod` (`tool github.com/egoist/mygo/cmd/mygo`); `go tool mygo` resolves the exact locked version
 
 Platform dependencies:
 
-- Windows: Microsoft Edge WebView2 Runtime
+- Windows: none beyond Go (the app is a self-contained Win32 binary; no WebView2 or any system web runtime is required)
 - macOS: Xcode Command Line Tools (`xcode-select --install`, providing `sips`, `iconutil`, `codesign`)
-- Linux: `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`
+- Linux: `build-essential pkg-config libgtk-4-dev` with GTK 4.14+ (Ubuntu 24.04 or newer)
 
-Wails official docs: [Installation](https://wails.io/docs/gettingstarted/installation/), [Building](https://wails.io/docs/gettingstarted/building/).
+mygo documentation: [egoist/mygo](https://github.com/egoist/mygo).
 
 ## Desktop builds
 
@@ -33,7 +31,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform w
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform windows/arm64
 ```
 
-`windows/amd64` first builds the frontend `dist`, then runs `go build -tags "wails3 production"`; the PerMonitorV2 DPI manifest resource (`backend/cmd/shareme/rsrc_windows_amd64.syso`) is linked automatically for windows/amd64 builds and ignored by other platforms based on its file-name suffix.
+The script invokes `go tool mygo build -platform <platform> -skip-installer -skip-dmg -skip-notarize -o dist/mygo ./cmd/shareme` from `backend/`, then copies the produced `shareme.exe` into `dist/bin`. mygo's own packaging is skipped so artifact naming and the `SHA256SUMS` flow stay compatible. The build version is injected through `MYGO_LDFLAGS` (`-X shareme/backend/internal/buildinfo.Version=<version>`). The PerMonitorV2 DPI manifest resource (`backend/cmd/shareme/rsrc_windows_amd64.syso`) is linked automatically for windows/amd64 builds and ignored by other platforms based on its file-name suffix.
 
 Output:
 
@@ -52,13 +50,13 @@ Prerequisite: Inno Setup 6 (`winget install --id JRSoftware.InnoSetup -e`). The 
 powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1 -Version 0.1.0
 ```
 
-The script first calls `build-desktop.ps1` to build `dist/bin/shareme.exe`, then downloads and verifies Microsoft's official WebView2 Evergreen Bootstrapper (Authenticode-signed), and finally compiles with Inno Setup:
+The script first calls `build-desktop.ps1` to build `dist/bin/shareme.exe`, then compiles with Inno Setup:
 
 ```text
 dist/installer/shareme-setup-0.1.0.exe
 ```
 
-The installer installs per user into `%LOCALAPPDATA%\Programs\shareme`, creates a Start menu shortcut and an uninstall entry, and requires no administrator privileges. WebView2 is detected during installation: if already installed it is skipped, otherwise the bundled bootstrapper is installed silently. The installer automatically launches shareme after installation (silent installs also launch it). The installer is currently unsigned and the wizard is English-only (the Inno Setup 6.7.3 distribution does not provide a Simplified Chinese language file).
+The installer installs per user into `%LOCALAPPDATA%\Programs\shareme`, creates a Start menu shortcut and an uninstall entry, and requires no administrator privileges. The app it ships is self-contained, so the installer no longer detects or bundles Microsoft Edge WebView2; there is no runtime prerequisite dialog and no bootstrapper download. The installer automatically launches shareme after installation (silent installs also launch it). The installer is currently unsigned and the wizard is English-only (the Inno Setup 6.7.3 distribution does not provide a Simplified Chinese language file).
 
 Silent install/uninstall:
 
@@ -66,8 +64,6 @@ Silent install/uninstall:
 .\shareme-setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
 & "$env:LOCALAPPDATA\Programs\shareme\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
-
-`-SkipWebView2Bundle` skips the bootstrapper download (offline builds or a self-distributed runtime); the installer then prompts the user to install WebView2 manually.
 
 `scripts/build.ps1 -Platform windows/amd64` calls this script and copies the installer into `dist/release/`; the Windows release asset is only this file.
 
@@ -81,7 +77,7 @@ bash scripts/build-desktop.sh darwin/amd64
 bash scripts/build-desktop.sh darwin/arm64
 ```
 
-The output is `dist/bin/shareme.app`, ad-hoc signed and not notarized. macOS builds use the `private_mac_apis` build tag so the WKWebView behind the floating ball is truly transparent (the window looks identical to Windows); that tag makes the build unsuitable for Mac App Store distribution. The Dock icon source is generated by `scripts/generate-mac-icon.ps1` from the Windows master artwork into `scripts/darwin/app-icon-mac.png` (rounded square, HIG margins). If Gatekeeper blocks the first launch, right-click the app in Finder and choose "Open", or run:
+The output is `dist/bin/shareme.app`, ad-hoc signed and not notarized. The workbench and floating ball are rendered natively by mygo (Cocoa/AppKit), so no WKWebView private API tag is involved and the floating ball transparency no longer constrains App Store distribution. The build script rebuilds the `.app` produced by `go tool mygo build` with the project's `Info.plist` and `Shareme.icns` and re-signs it ad hoc. The Dock icon source is generated by `scripts/generate-mac-icon.ps1` from the Windows master artwork into `scripts/darwin/app-icon-mac.png` (rounded square, HIG margins). If Gatekeeper blocks the first launch, right-click the app in Finder and choose "Open", or run:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/shareme.app
@@ -100,15 +96,15 @@ bash scripts/build-desktop.sh linux/amd64
 bash scripts/build-desktop.sh linux/arm64
 ```
 
-The output is `dist/bin/shareme` (GTK3 backend).
+The output is `dist/bin/shareme` (GTK4 backend, GTK 4.14+). On Ubuntu this means 24.04 LTS or newer; the deb package declares `Depends: libgtk-4-1`.
 
-- The floating ball is based on GTK3/X11: always-on-top, snapping, and position memory work under X11 and XWayland; in pure Wayland sessions, window movement and always-on-top are decided by the compositor and may degrade.
+- The floating ball is based on GTK4/X11: always-on-top, snapping, and position memory work under X11 and XWayland; in pure Wayland sessions, window movement and always-on-top are decided by the compositor and may degrade.
 - The system tray relies on StatusNotifierItem; GNOME requires the AppIndicator extension.
 - After the last window closes, the process and floating ball stay resident; exit through the tray or the floating ball menu.
 
 ### Cross-platform build boundary
 
-Official desktop artifacts should be built natively on the target platform: Windows on Windows, macOS/Linux on the corresponding platform. Cross-platform artifacts are produced by the matching GitHub Actions runners; cross-compiling Go binaries for other platforms on Windows is not equivalent to a usable desktop package.
+Official desktop artifacts should be built natively on the target platform: Windows on Windows, macOS/Linux on the corresponding platform. Cross-platform artifacts are produced by the matching GitHub Actions runners; `go tool mygo` can cross-build Go binaries for other platforms on Windows, but that is not equivalent to a usable desktop package.
 
 ## Unified packaging and GitHub release
 
@@ -134,13 +130,14 @@ Release artifacts:
 |------|------|------|
 | Windows amd64 (ARM64 runs via x64 emulation) | `shareme-setup-<version>.exe` | Per-user Inno Setup installer |
 | macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`, `shareme-darwin-*.dmg`, `shareme-darwin-*.pkg` | `shareme.app` is ad-hoc signed and not notarized; the zip is the asset for in-app whole-bundle updates, the pkg is a guided installer that installs into `/Applications` (admin authorization required) |
-| Linux amd64 / arm64 | `shareme-linux-*.tar.gz`, `shareme-linux-*.deb` | The deb depends on `libgtk-3-0` and `libwebkit2gtk-4.1-0` |
+| Linux amd64 / arm64 | `shareme-linux-*.tar.gz`, `shareme-linux-*.deb` | The deb depends on `libgtk-4-1` |
 
 `.github/workflows/release.yml` builds the platforms above as a matrix on GitHub Actions:
 
 - Trigger: pushing a `v*` tag (for example `v0.1.0`), or a manual `workflow_dispatch` from the Actions page
 - A tag trigger creates a GitHub Release automatically; a manual trigger only uploads build artifacts
 - The Windows matrix has only `windows/amd64` and uses `scripts/build.ps1 -Platform windows/amd64` (installing Inno Setup before the build); macOS/Linux use `scripts/build.sh --platform <platform>`
+- No Node.js/npm setup steps remain: every job only prepares Go, the platform toolchain, and Inno Setup on Windows
 
 ## Online update
 
@@ -177,9 +174,18 @@ The Windows asset name is generated from the release tag (`v0.1.0` → `shareme-
 
 `.github/workflows/release.yml` generates `SHA256SUMS` for `release-assets/` before publishing (`sha256sum * > SHA256SUMS`) and uploads it along with the existing `release-assets/*` glob; release asset naming stays consistent with the platform matrix. The release tag (e.g. `v0.1.0`) must match the version injected at build time; the Windows installer file name is also generated from that tag, so the client's semantic version comparison and asset selection can recognize the new version.
 
+## Upgrade and rollback
+
+The native mygo UI ships the same release asset names and update asset names as the previous Wails-based releases, so in-app updates keep working:
+
+- **Upgrading from a Wails release**: Windows users on the installer path update in-app as usual (check → download → quit and install); macOS updates replace the whole `.app` from `shareme-darwin-universal.zip`; Linux replaces the binary from the matching tarball. User data under the data directory is untouched.
+- **Windows in-app upgrade checklist** (run on a real machine before tagging): install the previous release, launch it, trigger "Check for updates", download the new installer, confirm "Quit and install", then verify the restarted app reports the new version with `--version` and that settings/history are intact. Because the local build host may not have Inno Setup, the first end-to-end pass is expected to run through a `workflow_dispatch` trial build.
+- **Linux minimum distribution change**: the native build links GTK4 and the deb declares `Depends: libgtk-4-1`, so the minimum supported distribution is Ubuntu 24.04+ (GTK 4.14+). Ubuntu 22.04 and other GTK3-era distributions need an OS upgrade; the app does not start without GTK4.
+- **Rollback**: keep the previous release installer/archive; reinstalling it restores the Wails-based build. The data directory (`~/.shareme`) and protocol versions are unchanged, so a downgrade keeps accounts, sessions, and settings intact.
+
 ### Upgrading from v0.0.4
 
-Windows versions v0.0.4 and earlier still look for update assets named `shareme-windows-*.zip` and cannot upgrade to the installer-based releases automatically. These users need to download `shareme-setup-<version>.exe` once manually from the Release page to migrate; afterwards in-app updates work through the installer path.
+Windows versions v0.0.4 and earlier still look for update assets named `shareme-windows-*.zip` and cannot upgrade to the installer-based releases automatically. These users need to download the current `shareme-setup-<version>.exe` once manually from the Release page to migrate; afterwards in-app updates work through the installer path.
 
 ### Manual fallback
 
@@ -189,11 +195,12 @@ Windows versions v0.0.4 and earlier still look for update assets named `shareme-
 
 ## Verification
 
-The repository's automated verification entry points:
+The repository's automated verification entry point:
 
 ```bash
-cd frontend && npm test && npm run build
 cd backend && go test -count=1 ./...
 ```
 
-A successful desktop build is itself host-layer verification: `scripts/build-desktop.ps1` / `scripts/build-desktop.sh` build the frontend `dist` first, then compile the complete Wails app. For runtime data locations, port usage, and startup failure troubleshooting, see [Runtime data and troubleshooting](runtime-and-troubleshooting.md).
+The backend builds and tests with the default Go tags; the mygo desktop shell is part of the default build (the former `wails3`/`mygo` tag split no longer exists). A successful desktop build is itself host-layer verification: `scripts/build-desktop.ps1` / `scripts/build-desktop.sh` compile the complete native app through `go tool mygo build`, and `dist/bin/shareme.exe --version` (or `dist/bin/shareme --version`) reports the injected version.
+
+For UI smoke tests, set `SHAREME_UI_READY_MARKER` to a file path before launching: the native shell writes the marker (ready timestamp and ports) after the window and views are ready, preserving the contract the old Wails frontend satisfied via `UiReady`. Combine it with `SHAREME_DATA_DIR`, `SHAREME_AGENT_TCP_PORT`, `SHAREME_DISCOVERY_UDP_PORT`, and `SHAREME_ACCELERATED_DATA_PORT` to isolate a test instance from the normal development data directory. For runtime data locations, port usage, and startup failure troubleshooting, see [Runtime data and troubleshooting](runtime-and-troubleshooting.md).

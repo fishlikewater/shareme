@@ -2,9 +2,10 @@
 .SYNOPSIS
   Build shareme desktop app.
 .DESCRIPTION
-  Builds the Wails v3 desktop shell (floatball + workbench) for windows/amd64 and
-  windows/arm64 with a PerMonitorV2 DPI manifest on amd64. Other platforms use
-  scripts/build-desktop.sh on their native CI runners.
+  Builds the MyGo native desktop shell (floatball + workbench) with the
+  go.mod-locked mygo CLI for windows/amd64 and windows/arm64. The compiled app
+  lands in dist/bin/shareme.exe; mygo's own packaging (installer/dmg/archive)
+  is skipped so the existing scripts keep naming and SHA256SUMS compatibility.
 .PARAMETER Platform
   Platform string (windows/amd64, windows/arm64).
 .EXAMPLE
@@ -37,39 +38,30 @@ $Version = Resolve-Version
 Write-Host "=== Building shareme desktop for $Platform (version $Version) ==="
 
 if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
-    $Arch = if ($Platform -eq "windows/amd64") { "amd64" } else { "arm64" }
-    $FrontendDir = "$ProjectDir/frontend"
-
-    if (-not (Test-Path "$FrontendDir/node_modules")) {
-        & npm --prefix $FrontendDir ci
-        if ($LASTEXITCODE -ne 0) {
-            throw "frontend install failed (exit code $LASTEXITCODE)"
-        }
-    }
-
-    & npm --prefix $FrontendDir run build
-    if ($LASTEXITCODE -ne 0) {
-        throw "frontend build failed (exit code $LASTEXITCODE)"
-    }
-    $FrontendIndex = "$BackendDir/cmd/shareme/frontend/dist/index.html"
-    if (-not (Test-Path $FrontendIndex)) {
-        throw "frontend build did not produce $FrontendIndex (check vite outDir)"
-    }
+    $StageOut = "$ProjectDir/dist/mygo"
+    $PlatformDir = $Platform -replace '/', '-'
 
     New-Item -ItemType Directory -Force -Path "$ProjectDir/dist/bin" | Out-Null
 
     Push-Location $BackendDir
     try {
         $env:GOTOOLCHAIN = "auto"
-        $env:GOOS = "windows"
-        $env:GOARCH = $Arch
-        & go build -tags "wails3 production" -trimpath -ldflags "-w -s -H windowsgui -X shareme/backend/internal/buildinfo.Version=$Version" -o "$ProjectDir/dist/bin/shareme.exe" ./cmd/shareme
+        $env:MYGO_LDFLAGS = "-X shareme/backend/internal/buildinfo.Version=$Version"
+        & go tool mygo build -platform $Platform -skip-installer -skip-dmg -skip-notarize `
+            -version $Version -o $StageOut ./cmd/shareme
         if ($LASTEXITCODE -ne 0) {
-            throw "wails v3 build failed (exit code $LASTEXITCODE)"
+            throw "mygo build failed (exit code $LASTEXITCODE)"
         }
     } finally {
         Pop-Location
+        Remove-Item Env:MYGO_LDFLAGS -ErrorAction SilentlyContinue
     }
+
+    $BuiltExe = "$StageOut/$PlatformDir/shareme.exe"
+    if (-not (Test-Path $BuiltExe)) {
+        throw "mygo build output not found: $BuiltExe"
+    }
+    Copy-Item -Force -LiteralPath $BuiltExe -Destination "$ProjectDir/dist/bin/shareme.exe"
 
     Write-Host "=== Build complete: dist\bin\shareme.exe ==="
     exit 0
@@ -77,4 +69,3 @@ if ($Platform -eq "windows/amd64" -or $Platform -eq "windows/arm64") {
 
 Write-Error "Unsupported platform for build-desktop.ps1: $Platform"
 exit 1
-

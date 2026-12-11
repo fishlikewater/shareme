@@ -1,5 +1,3 @@
-//go:build mygo
-
 package desktopapp
 
 import (
@@ -341,6 +339,11 @@ func (s *mygoShell) setup() {
 	s.syncMgr.Start()
 	workbench.BeginSettingsLoad()
 	go s.loadInitialSettings()
+	// 旧桌面壳的前端在挂载后回调 UiReady；原生壳在窗口与视图就绪后同点标记，
+	// 保持 SHAREME_UI_READY_MARKER 冒烟契约。
+	if err := s.desktopApp.UiReady(); err != nil {
+		log.Printf("mark ui ready: %v", err)
+	}
 }
 
 // loadInitialSettings 首帧并行加载本机设置、版本与更新状态；

@@ -55,10 +55,10 @@ The download directory can be overridden with `SHAREME_DOWNLOAD_DIR` or `config.
 
 A desktop shell startup failure does not exit silently:
 
-- When WebView2 initialization fails (missing runtime, unreadable/unwritable user data directory) or the local services fail to start (ports 19090/19091/19092/52350/52400 in use, data directory unavailable), Windows shows a native "shareme failed to start" dialog with the failure reason, troubleshooting hints, and the diagnostic log path; the process exits after the dialog is closed.
+- When native window initialization fails (unreadable/unwritable user data directory, GTK 4.14+ missing on Linux) or the local services fail to start (ports 19090/19091/19092/52350/52400 in use, data directory unavailable), Windows shows a native "shareme failed to start" dialog with the failure reason, troubleshooting hints, and the diagnostic log path; the process exits after the dialog is closed.
 - The diagnostic log is appended to `%LOCALAPPDATA%\shareme\logs\desktop.log`; on macOS/Linux it is written to `shareme/logs/desktop.log` under the user cache directory, falling back to `shareme-desktop.log` in the system temporary directory when the cache directory is unavailable.
 - Double-clicking again while an instance is running does not start a second instance: the second process exits immediately and the existing workbench window is shown and brought to front.
-- Windows depends on the Microsoft Edge WebView2 Runtime; WebView2 user data is fixed at `%LOCALAPPDATA%\shareme\webview2` and is not written to the roaming directory.
+- The native build has no browser runtime dependency: Windows no longer needs WebView2, and the `%LOCALAPPDATA%\shareme\webview2` directory left by older Wails-based versions is unused and can be deleted. On Linux the binary links GTK4 and exits at startup when GTK 4.14+ (Ubuntu 24.04+ package `libgtk-4-1`) is unavailable.
 
 ## macOS local network permission
 

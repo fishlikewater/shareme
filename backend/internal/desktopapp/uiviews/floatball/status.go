@@ -13,7 +13,7 @@ const (
 	ModeTransfer = "transfer"
 )
 
-// Status 是浮球的状态与计数，语义对齐 frontend/public/floatball-status.js。
+// Status 是浮球的状态与计数。
 type Status struct {
 	Mode        string
 	Percent     int

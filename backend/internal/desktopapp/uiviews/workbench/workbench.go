@@ -7,15 +7,8 @@ import (
 	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
-var mainLabels = map[WorkbenchView]string{
-	ViewSessions: "会话工作区",
-	ViewDevices:  "设备工作区",
-	ViewAdd:      "添加设备工作区",
-	ViewSettings: "设置工作区",
-}
-
-// View 绘制工作台壳：64px 导航栏 + 可折叠侧栏槽 + 主区占位。
-// 面板内容由 3.2–3.5 任务填充；折叠状态由 shell 在建模前经
+// View 绘制工作台壳：64px 导航栏 + 可折叠侧栏槽 + 主区。
+// 面板内容由 3.2–3.6 任务填充；折叠状态由 shell 在建模前经
 // SetSidebarCollapsed 恢复。
 func View() {
 	ui.Row().
@@ -76,7 +69,7 @@ func mainPane() {
 					}, pairingWorkspace, func() {
 						ui.Show(func() bool {
 							return activeView.Get() == ViewSettings
-						}, func() { settingsPanel(st) }, legacyMainPane)
+						}, func() { settingsPanel(st) }, emptyChatPane)
 					})
 				})
 			})
@@ -88,25 +81,22 @@ func mainPane() {
 		})
 }
 
-func legacyMainPane() {
+// emptyChatPane 对齐 v3 ChatPane 空态：无选中会话时居中展示引导文案。
+func emptyChatPane() {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(bgColor),
-			s.Padding(24),
-			s.Gap(6),
+			s.Padding(32),
+			s.Gap(8),
+			s.Align(s.Center),
+			s.Justify(s.Center),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				return mainLabels[activeView.Get()]
-			}).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
-			ui.Text(func() string {
-				if activeView.Get() == ViewSessions && selectedConversationID.Get() != "" {
-					// 选中会话时主区由 chatPanel 接管，不走占位。
-					return ""
-				}
-				return "面板待迁移（Phase 3.2–3.5）"
-			}).Style(s.FontSize(12), s.TextColor(secondaryColor))
+			ui.Text("选择一个设备开始聊天").
+				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(textColor))
+			ui.Text("从左侧选择设备，完成配对后即可互传文字与文件。").
+				Style(s.FontSize(13), s.TextColor(mutedColor))
 		})
 }

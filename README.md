@@ -10,7 +10,7 @@ shareme is a peer-to-peer messaging and file transfer desktop app for the local 
 - Two-way confirmed pairing; the short code is valid for 2 minutes
 - Text messages and file transfer; large files stream directly from the local disk at high speed
 - Online updates: check for new versions from GitHub Releases, download in the app with SHA256 verification, then install and restart after confirmation (desktop only)
-- Wails v3 desktop shell: an always-available floating ball plus an IM workbench, with no need to open a local web page manually
+- Go-native desktop shell ([mygo](https://github.com/egoist/mygo)): an always-available floating ball plus an IM workbench, rendered natively with no WebView or bundled browser runtime
 - The workbench sidebar can collapse into an icon navigation rail; the state is remembered locally
 - Configuration and runtime data are consolidated under `.shareme` in the user's home directory
 
@@ -23,7 +23,7 @@ shareme is a peer-to-peer messaging and file transfer desktop app for the local 
 
 ## Quick start
 
-Requirements: Go 1.27.x, Node.js 22, Git; Windows requires the WebView2 Runtime, macOS requires Xcode Command Line Tools, and Linux requires the GTK3/WebKitGTK development packages.
+Requirements: Go 1.27.x, Git; Windows targets are self-contained, macOS requires Xcode Command Line Tools, and Linux requires the GTK4 development packages (GTK 4.14+).
 
 ```powershell
 # Windows: build the desktop app -> dist\bin\shareme.exe
@@ -39,22 +39,19 @@ bash ./scripts/build-desktop.sh linux/amd64
 Verification:
 
 ```bash
-cd frontend && npm test && npm run build
-cd ../backend && go test -count=1 ./...
+cd backend && go test -count=1 ./...
 ```
 
 For the installer, unified packaging, and the GitHub release process, see [Build and release](docs/build-and-release.md).
 
 ## Tech stack
 
-- Backend: Go 1.27, Wails v3, SQLite
-- Frontend: React 18, TypeScript, Vite, Vitest, Testing Library
-- Desktop: Wails v3 floating ball + workbench (WebView2 on Windows, GTK3 on Linux)
+- Backend: Go 1.27, SQLite
+- Desktop: Go-native UI via mygo (floating ball + workbench; GTK4 on Linux, Cocoa/AppKit on macOS, Win32 on Windows)
 
 ## Repository layout
 
-- `backend/`: Go desktop host, runtime core, and SQLite storage
-- `frontend/`: React workbench and floating ball pages
+- `backend/`: Go desktop host, native mygo UI, runtime core, and SQLite storage
 - `scripts/`: desktop and installer build scripts, ioc generation
 - `docs/`: build and release, runtime troubleshooting, discovery and pairing, and LAN API documentation
 - `.github/workflows/`: multi-platform GitHub Actions release

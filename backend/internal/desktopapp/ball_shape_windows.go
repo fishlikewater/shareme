@@ -1,4 +1,4 @@
-//go:build mygo && windows
+//go:build windows
 
 package desktopapp
 

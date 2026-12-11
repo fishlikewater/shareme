@@ -68,13 +68,19 @@ func setupChat(t *testing.T) (*ui.Tester, *store.Store) {
 	return tester, st
 }
 
-func TestChatPanelWithoutSelectionKeepsLegacyPlaceholder(t *testing.T) {
+func TestChatPanelWithoutSelectionShowsEmptyState(t *testing.T) {
 	resetWorkbench(t, chatSnapshot())
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
 
-	if !tester.HasText("面板待迁移（Phase 3.2–3.5）") {
-		t.Fatalf("legacy placeholder missing, texts=%q", tester.Texts())
+	if !tester.HasText("选择一个设备开始聊天") {
+		t.Fatalf("empty state title missing, texts=%q", tester.Texts())
+	}
+	if !tester.HasText("从左侧选择设备，完成配对后即可互传文字与文件。") {
+		t.Fatalf("empty state copy missing, texts=%q", tester.Texts())
+	}
+	if tester.HasText("面板待迁移（Phase 3.2–3.5）") {
+		t.Fatalf("legacy placeholder must be removed")
 	}
 	if tester.HasText("还没有消息，先发一条试试看。") {
 		t.Fatalf("chat panel must not show without selection")

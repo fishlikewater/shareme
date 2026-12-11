@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	failureKindWebview = "界面初始化失败（WebView2）"
 	failureKindStartup = "本地服务启动失败"
 )
 
@@ -22,37 +21,6 @@ func desktopLogPath() string {
 	return filepath.Join(os.TempDir(), "shareme-desktop.log")
 }
 
-// desktopWebviewDataPath 固定 WebView2 用户数据目录，避免默认的
-// %APPDATA%\shareme.exe 在漫游配置被重定向或只读时导致界面初始化失败。
-func desktopWebviewDataPath() string {
-	cacheDir, err := os.UserCacheDir()
-	if err != nil || cacheDir == "" {
-		return ""
-	}
-	return filepath.Join(cacheDir, "shareme", "webview2")
-}
-
-// ensureWebviewDataDir 预检 WebView2 用户数据目录可创建且可写。
-// Wails v3.0.0 的 Embed 失败路径会先 Close 重置错误回调再 os.Exit(1)，
-// 自定义 ErrorHandler 收不到环境/控制器创建失败，因此目录不可用时必须
-// 在启动前拦截，否则表现仍是双击后静默退出。
-func ensureWebviewDataDir(path string) error {
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		return fmt.Errorf("WebView2 数据目录不可创建：%s: %w", path, err)
-	}
-	probe := filepath.Join(path, ".desktop-probe")
-	if err := os.WriteFile(probe, []byte("ok"), 0o644); err != nil {
-		return fmt.Errorf("WebView2 数据目录不可写：%s: %w", path, err)
-	}
-	if err := os.Remove(probe); err != nil {
-		return fmt.Errorf("WebView2 数据目录不可用：%s: %w", path, err)
-	}
-	return nil
-}
-
 func desktopFailureText(kind string, err error, logPath string) string {
 	reason := "未知错误"
 	if err != nil {
@@ -60,8 +28,6 @@ func desktopFailureText(kind string, err error, logPath string) string {
 	}
 	hint := "请检查数据目录是否可读写，重启电脑后重试。"
 	switch kind {
-	case failureKindWebview:
-		hint = "请安装或修复 Microsoft Edge WebView2 运行时，并确认用户数据目录可读写后重试。"
 	case failureKindStartup:
 		hint = "shareme 可能已在运行：请查找屏幕上的浮球或托盘图标；若未运行，可能是端口 19090/19091/19092/52350/52400 被占用，或数据目录不可读写。"
 	}

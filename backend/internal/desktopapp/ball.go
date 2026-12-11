@@ -1,5 +1,3 @@
-//go:build mygo
-
 package desktopapp
 
 import (
@@ -19,7 +17,7 @@ const (
 	mygoBallSize           = 72
 	floatballDragIdleDelay = 180 * time.Millisecond
 	quickSendLimit         = 5
-	// 与 shell_v3.go 相同的吸附阈值与贴边留白（v3 常量在 wails3 构建内）。
+	// 吸附阈值与贴边留白沿用旧桌面壳常量。
 	floatballSnapThreshold = 24
 	floatballSnapMargin    = 8
 )

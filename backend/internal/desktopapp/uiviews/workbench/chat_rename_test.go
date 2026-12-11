@@ -30,7 +30,9 @@ func TestChatRenameDialogFlow(t *testing.T) {
 	}})
 	defer SetHooks(Hooks{})
 
-	if err := tester.Click("重命名"); err != nil {
+	openSessionMenu("conv-a")
+	tester.Frame()
+	if err := tester.Click("重命名会话"); err != nil {
 		t.Fatalf("open rename dialog: %v", err)
 	}
 	tester.Frame()
@@ -82,7 +84,9 @@ func TestChatRenameDialogFlow(t *testing.T) {
 	}
 
 	// 取消路径；重开对话框后串会话成功/失败结果都必须忽略
-	if err := tester.Click("重命名"); err != nil {
+	openSessionMenu("conv-a")
+	tester.Frame()
+	if err := tester.Click("重命名会话"); err != nil {
 		t.Fatalf("reopen rename dialog: %v", err)
 	}
 	tester.Frame()
@@ -110,7 +114,9 @@ func TestChatRenameBlankRestoresDeviceName(t *testing.T) {
 	SetHooks(Hooks{OnRenameConversation: func(_, name string) { gotName = name }})
 	defer SetHooks(Hooks{})
 
-	if err := tester.Click("重命名"); err != nil {
+	openSessionMenu("conv-a")
+	tester.Frame()
+	if err := tester.Click("重命名会话"); err != nil {
 		t.Fatalf("open rename dialog: %v", err)
 	}
 	tester.Frame()
@@ -126,7 +132,9 @@ func TestChatRenameBlankRestoresDeviceName(t *testing.T) {
 func TestRenameDialogClosesOnConversationSwitch(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	if err := tester.Click("重命名"); err != nil {
+	openSessionMenu("conv-a")
+	tester.Frame()
+	if err := tester.Click("重命名会话"); err != nil {
 		t.Fatalf("open rename dialog: %v", err)
 	}
 	tester.Frame()

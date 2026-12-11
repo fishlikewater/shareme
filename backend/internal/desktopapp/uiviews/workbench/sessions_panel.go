@@ -101,6 +101,10 @@ func sessionRow(item SessionItem) {
 	menuOpen := func() bool { return sessionMenuOpenID.Get() == item.ConversationID }
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
+		ContextMenu(func(*ui.Menu) {
+			// 对齐 v3：右键行直接展开行内操作菜单（空菜单不弹原生层）。
+			openSessionMenu(item.ConversationID)
+		}).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
@@ -150,6 +154,11 @@ func sessionRow(item SessionItem) {
 					})
 			})
 		})
+}
+
+// openSessionMenu 展开指定会话的行内操作菜单（右键与「···」共用入口）。
+func openSessionMenu(conversationID string) {
+	sessionMenuOpenID.Set(conversationID)
 }
 
 // sessionMenuToggle 绘制行尾「···」按钮，a11y 名对齐 v3「{会话名} 操作」。

@@ -43,6 +43,7 @@ var (
 	dotIdle     = s.RGB(157, 184, 255)
 	badgeUnread = s.RGB(229, 72, 77)
 	badgeText   = s.RGB(255, 255, 255)
+	labelSub    = s.RGBA(255, 255, 255, 0.85)
 )
 
 // View 绘制浮球/细条：形态由 modeSignal 决定，颜色由 store 快照推导的状态决定。
@@ -162,6 +163,42 @@ func View() {
 					s.Top(11),
 					s.Right(11),
 				)
+			// 圆形态中央标签（对齐 v3 label-count/label-sub）：传输百分比、
+			// 在线设备数、未读数或空闲；吸附加条模式不显示。
+			ui.Show(func() bool { return modeSignal.Get() == ModeBall }, func() {
+				ui.Column().
+					Style(
+						s.Attach(s.AnchorCenter, s.AnchorCenter),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Gap(1),
+					).
+					Children(func() {
+						ui.Text(func() string {
+							status := current()
+							switch status.Mode {
+							case ModeTransfer:
+								return fmt.Sprintf("%d%%", status.Percent)
+							case ModeUnread:
+								return formatCount(status.UnreadCount)
+							case ModeOnline:
+								return formatCount(status.OnlineCount)
+							}
+							return "0"
+						}).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(badgeText))
+						ui.Text(func() string {
+							switch current().Mode {
+							case ModeTransfer:
+								return "传输"
+							case ModeUnread:
+								return "未读"
+							case ModeOnline:
+								return "在线"
+							}
+							return "空闲"
+						}).Style(s.FontSize(9), s.FontWeight(s.Medium), s.TextColor(labelSub))
+					})
+			})
 		})
 }
 

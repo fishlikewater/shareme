@@ -47,10 +47,10 @@ const (
 	StatusToneError
 )
 
-// navRail 绘制 64px 导航栏：短名头像、设备名、四入口、折叠按钮、服务状态点。
-// 折叠按钮与状态点置于入口列表之后而非栏底：mygo v1.0.0-beta.6 实机 GPU
-// 渲染不绘制列内 Grow 占位符之后的兄弟节点（ui.Tester 软件渲染正常），
-// 按计划 G-6 记等价简化与已知限制。
+// navRail 绘制 64px 导航栏：短名头像、设备名、四入口、折叠按钮与服务状态点。
+// 折叠按钮按流向排在入口之后；状态点用绝对定位固定在左下（对齐 v3
+// margin-top:auto），不参与列内流式布局，绕开 mygo v1.0.0-beta.6 在列内
+// Grow 占位符之后不绘制兄弟节点的 GPU 限制（见计划 G-6）。
 func navRail() {
 	st := store.Default()
 	ui.Column().
@@ -100,8 +100,8 @@ func navRail() {
 						navButton(st, item)
 					}
 					collapseButton()
-					statusDot(st)
 				})
+			statusDot(st)
 		})
 }
 
@@ -178,10 +178,13 @@ func collapseButton() {
 }
 
 func statusDot(st *store.Store) {
-	ui.Box().
+	ui.Text("•").
 		Style(
-			s.Width(8), s.Height(8), s.Radius(4),
-			s.Background(func() s.Color {
+			s.Attach(s.AnchorBottomLeft, s.AnchorBottomLeft),
+			s.Bottom(12),
+			s.Left(27),
+			s.FontSize(10),
+			s.TextColor(func() s.Color {
 				st.Version().Get()
 				return statusDotColor(st.Snapshot())
 			}),

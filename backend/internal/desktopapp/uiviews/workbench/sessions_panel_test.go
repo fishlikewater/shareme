@@ -31,6 +31,16 @@ func sessionSnapshot() appruntime.BootstrapSnapshot {
 }
 
 // hasExactText 判断是否存在与 want 完全相等的文本节点（避免 HasText 子串假阳性）。
+func exactTextCount(tester *ui.Tester, want string) int {
+	count := 0
+	for _, text := range tester.Texts() {
+		if text == want {
+			count++
+		}
+	}
+	return count
+}
+
 func hasExactText(tester *ui.Tester, want string) bool {
 	for _, text := range tester.Texts() {
 		if text == want {
@@ -202,6 +212,33 @@ func setupSessionsView(t *testing.T) *ui.Tester {
 	}, 480, 700)
 	t.Cleanup(tester.Close)
 	return tester
+}
+
+func TestSessionRowContextMenuOpensInlineMenu(t *testing.T) {
+	tester := setupSessionsView(t)
+
+	// 真实右键驱动行 Column 的 ContextMenu：菜单打开到被点击的会话行。
+	if err := tester.RightClick("项目 A"); err != nil {
+		t.Fatalf("right-click row: %v", err)
+	}
+	tester.Frame()
+	if sessionMenuOpenID.Get() != "conv-a" {
+		t.Fatalf("context menu open id = %q, want conv-a", sessionMenuOpenID.Get())
+	}
+	for _, label := range []string{"重命名会话", "删除会话"} {
+		if !hasExactText(tester, label) {
+			t.Fatalf("context menu item %q missing, texts=%q", label, tester.Texts())
+		}
+	}
+
+	// 右键另一行：菜单移动到该行且只保留一份。
+	if err := tester.RightClick("项目 B"); err != nil {
+		t.Fatalf("right-click second row: %v", err)
+	}
+	tester.Frame()
+	if sessionMenuOpenID.Get() != "conv-b" || exactTextCount(tester, "重命名会话") != 1 {
+		t.Fatalf("context menu must move to conv-b only, open=%q texts=%q", sessionMenuOpenID.Get(), tester.Texts())
+	}
 }
 
 func TestSessionRowMenuExpandsActions(t *testing.T) {

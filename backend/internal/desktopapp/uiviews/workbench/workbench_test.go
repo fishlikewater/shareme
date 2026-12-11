@@ -94,6 +94,24 @@ func TestWorkbenchStartsCollapsedFromPreference(t *testing.T) {
 	}
 }
 
+func TestWorkbenchStatusDotSitsAtRailBottom(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	dot, ok := tester.Find("•")
+	if !ok {
+		t.Fatalf("status dot missing, texts=%q", tester.Texts())
+	}
+	if dot.Y < 800 {
+		t.Fatalf("status dot Y = %v, want pinned to rail bottom", dot.Y)
+	}
+	collapse, ok := tester.Find("«")
+	if ok && !(dot.Y > collapse.Y) {
+		t.Fatalf("status dot Y=%v must sit below collapse button Y=%v", dot.Y, collapse.Y)
+	}
+}
+
 func TestWorkbenchUnreadBadgeVisible(t *testing.T) {
 	resetWorkbench(t, snapshotWithUnread(120))
 	tester := ui.NewTester(View, 1360, 900)

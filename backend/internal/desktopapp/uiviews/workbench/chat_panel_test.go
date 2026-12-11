@@ -139,6 +139,64 @@ func TestChatPanelHeaderShowsPeerStatusDot(t *testing.T) {
 	}
 }
 
+func TestChatPanelHeaderMatchesV3Style(t *testing.T) {
+	tester, st := setupChat(t)
+
+	if tester.HasText("聊天（文本/文件/搜索/管理/重命名）") {
+		t.Fatalf("dev placeholder must be removed, texts=%q", tester.Texts())
+	}
+	if hasExactText(tester, "重命名") {
+		t.Fatalf("header text rename button must be removed, texts=%q", tester.Texts())
+	}
+	for _, badge := range []string{"已信任", "可连接"} {
+		if !hasExactText(tester, badge) {
+			t.Fatalf("peer badge %q missing, texts=%q", badge, tester.Texts())
+		}
+	}
+
+	// 对端状态变化后徽标随之切换（独立 Show 条件驱动）。
+	sn := chatSnapshot()
+	sn.Peers[0].Trusted = false
+	sn.Peers[0].Reachable = false
+	st.Init(sn, 0)
+	tester.Frame()
+	for _, badge := range []string{"未信任", "连接受限"} {
+		if !hasExactText(tester, badge) {
+			t.Fatalf("peer badge %q missing after state change, texts=%q", badge, tester.Texts())
+		}
+	}
+	if hasExactText(tester, "已信任") || hasExactText(tester, "可连接") {
+		t.Fatalf("stale badges must disappear, texts=%q", tester.Texts())
+	}
+
+	// 图标按钮经 a11y 名可达，并保持原有开合语义。
+	if err := tester.Click("搜索"); err != nil {
+		t.Fatalf("icon search button not clickable: %v", err)
+	}
+	tester.Frame()
+	if !SearchOpenSignal().Get() {
+		t.Fatalf("icon search button must open search")
+	}
+	if err := tester.Click("关闭搜索"); err != nil {
+		t.Fatalf("icon close-search button not clickable: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("批量管理"); err != nil {
+		t.Fatalf("icon batch button not clickable: %v", err)
+	}
+	tester.Frame()
+	if !selectionMode.Get() {
+		t.Fatalf("icon batch button must enter selection mode")
+	}
+	if err := tester.Click("退出批量管理"); err != nil {
+		t.Fatalf("icon exit-batch button not clickable: %v", err)
+	}
+	tester.Frame()
+	if selectionMode.Get() {
+		t.Fatalf("icon exit-batch must leave selection mode")
+	}
+}
+
 func TestChatPanelLoadOlderButton(t *testing.T) {
 	st := resetWorkbench(t, chatSnapshot())
 	SetSelectedConversationID("conv-a")
@@ -999,4 +1057,205 @@ func TestChatHighlightedBubbleDrawsBorder(t *testing.T) {
 	if plainTeal := countChatTeal(); plainTeal > highlightTeal/4 {
 		t.Fatalf("plain bubble teal pixels = %d, highlight = %d (border must vanish)", plainTeal, highlightTeal)
 	}
+}
+
+func TestChatAttachMenuSendsNormalFile(t *testing.T) {
+	tester, _ := setupChat(t)
+	var sent []string
+	SetHooks(Hooks{OnSendFile: func(conversationID string) {
+		sent = append(sent, conversationID)
+	}})
+	defer SetHooks(Hooks{})
+
+	if err := tester.Click("更多发送方式"); err != nil {
+		t.Fatalf("open attach menu: %v", err)
+	}
+	tester.Frame()
+	for _, label := range []string{"选择文件", "极速发送大文件"} {
+		if !hasExactText(tester, label) {
+			t.Fatalf("attach menu item %q missing, texts=%q", label, tester.Texts())
+		}
+	}
+	if err := tester.Click("选择文件"); err != nil {
+		t.Fatalf("click 选择文件: %v", err)
+	}
+	tester.Frame()
+	if len(sent) != 1 || sent[0] != "conv-a" || !fileSendBusy.Get() {
+		t.Fatalf("send file = %v busy=%v, want conv-a busy", sent, fileSendBusy.Get())
+	}
+	if hasExactText(tester, "选择文件") {
+		t.Fatalf("attach menu must close after pick, texts=%q", tester.Texts())
+	}
+
+	NotifyFileSendResult("conv-a", false)
+	tester.Frame()
+	if !tester.HasText("发送文件失败") || fileSendBusy.Get() {
+		t.Fatalf("failure must show error row and clear busy, texts=%q", tester.Texts())
+	}
+	NotifyFileSendResult("conv-a", true)
+	tester.Frame()
+	if tester.HasText("发送文件失败") {
+		t.Fatalf("success must clear error row, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatAcceleratedFilePendingFlow(t *testing.T) {
+	tester, _ := setupChat(t)
+	var picked []string
+	var sent []string
+	SetHooks(Hooks{
+		OnPickLocalFile: func(conversationID string) { picked = append(picked, conversationID) },
+		OnSendAcceleratedFile: func(conversationID, localFileID string) {
+			sent = append(sent, conversationID, localFileID)
+		},
+	})
+	defer SetHooks(Hooks{})
+
+	if err := tester.Click("更多发送方式"); err != nil {
+		t.Fatalf("open attach menu: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("极速发送大文件"); err != nil {
+		t.Fatalf("click 极速发送大文件: %v", err)
+	}
+	tester.Frame()
+	if len(picked) != 1 || picked[0] != "conv-a" || !fileSendBusy.Get() {
+		t.Fatalf("pick local = %v busy=%v, want conv-a busy", picked, fileSendBusy.Get())
+	}
+
+	NotifyPickLocalFileResult("conv-a", appruntime.LocalFileSnapshot{
+		LocalFileID: "lf-1", DisplayName: "大包.bin", Size: 5 << 20, AcceleratedEligible: true,
+	}, nil)
+	tester.Frame()
+	for _, want := range []string{"已选本地文件", "大包.bin", "满足极速条件", "5 MB", "发送已选大文件", "取消已选文件"} {
+		if !tester.HasText(want) {
+			t.Fatalf("pending card text %q missing, texts=%q", want, tester.Texts())
+		}
+	}
+	if fileSendBusy.Get() {
+		t.Fatalf("pending card must clear busy after pick")
+	}
+
+	if err := tester.Click("发送已选大文件"); err != nil {
+		t.Fatalf("send pending: %v", err)
+	}
+	if len(sent) != 2 || sent[0] != "conv-a" || sent[1] != "lf-1" {
+		t.Fatalf("accelerated send = %v, want [conv-a lf-1]", sent)
+	}
+	NotifyFileSendResult("conv-a", true)
+	tester.Frame()
+	if tester.HasText("已选本地文件") || fileSendBusy.Get() {
+		t.Fatalf("success must clear pending card, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatAcceleratedPickCancelAndClear(t *testing.T) {
+	tester, _ := setupChat(t)
+	SetHooks(Hooks{OnPickLocalFile: func(string) {}})
+	defer SetHooks(Hooks{})
+
+	// 选择失败显示错误行。
+	fileSendBusy.Set(true)
+	NotifyPickLocalFileResult("conv-a", appruntime.LocalFileSnapshot{}, errors.New("picker down"))
+	tester.Frame()
+	if !tester.HasText("选择文件失败") || fileSendBusy.Get() {
+		t.Fatalf("pick failure must show error and clear busy, texts=%q", tester.Texts())
+	}
+
+	// 取消已选文件清空待发送条。
+	NotifyPickLocalFileResult("conv-a", appruntime.LocalFileSnapshot{
+		LocalFileID: "lf-2", DisplayName: "小包.bin", Size: 1024,
+	}, nil)
+	tester.Frame()
+	if !tester.HasText("不满足极速条件") || !tester.HasText("发送已选文件") {
+		t.Fatalf("non-accelerated pending card missing, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("取消已选文件"); err != nil {
+		t.Fatalf("clear pending: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("已选本地文件") {
+		t.Fatalf("clear must hide pending card, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatComposerDropSendsFirstFile(t *testing.T) {
+	tester, _ := setupChat(t)
+	var sent []string
+	SetHooks(Hooks{OnSendDroppedFile: func(conversationID, path string) {
+		sent = append(sent, conversationID, path)
+	}})
+	defer SetHooks(Hooks{})
+
+	// 真实投递到输入区（Row 的 OnFileDrop 接线，而非直接调用处理函数）。
+	rect, ok := tester.Find("输入消息，Enter 发送")
+	if !ok {
+		t.Fatalf("composer input not found, texts=%q", tester.Texts())
+	}
+	if !tester.DropFiles(rect.Center(), "C:/tmp/a.bin", "C:/tmp/b.bin") {
+		t.Fatalf("composer drop not taken, texts=%q", tester.Texts())
+	}
+	tester.Frame()
+	if len(sent) != 2 || sent[0] != "conv-a" || sent[1] != "C:/tmp/a.bin" {
+		t.Fatalf("drop send = %v, want [conv-a C:/tmp/a.bin]", sent)
+	}
+	if !fileSendBusy.Get() {
+		t.Fatalf("drop must set busy")
+	}
+	tester.DropFiles(rect.Center(), "C:/tmp/c.bin")
+	tester.Frame()
+	if len(sent) != 2 {
+		t.Fatalf("busy drop must be ignored, sent=%v", sent)
+	}
+	NotifyFileSendResult("conv-a", true)
+	tester.Frame()
+	if fileSendBusy.Get() {
+		t.Fatalf("result must clear busy")
+	}
+}
+
+func TestChatAcceleratedPickCancelClearsBusy(t *testing.T) {
+	tester, _ := setupChat(t)
+	picked := 0
+	SetHooks(Hooks{OnPickLocalFile: func(string) { picked++ }})
+	defer SetHooks(Hooks{})
+
+	if err := tester.Click("更多发送方式"); err != nil {
+		t.Fatalf("open attach menu: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("极速发送大文件"); err != nil {
+		t.Fatalf("click accelerated entry: %v", err)
+	}
+	tester.Frame()
+	if picked != 1 || !fileSendBusy.Get() {
+		t.Fatalf("accelerated pick = (%d, busy=%v), want started", picked, fileSendBusy.Get())
+	}
+	NotifyPickFileCancelled()
+	tester.Frame()
+	if fileSendBusy.Get() || tester.HasText("选择文件失败") || tester.HasText("已选本地文件") {
+		t.Fatalf("picker cancel must stay silent and idle, texts=%q", tester.Texts())
+	}
+}
+
+func TestChatFileEntryIgnoredWhileBusy(t *testing.T) {
+	tester, _ := setupChat(t)
+	fileSendBusy.Set(true)
+	pendingLocalFile.Set(appruntime.LocalFileSnapshot{LocalFileID: "lf-busy", DisplayName: "x.bin", Size: 1})
+	tester.Frame()
+
+	// 「+」在忙碌期不得展开菜单（AccessDisabled 仅是语义，OnClick 显式守卫）。
+	_ = tester.Click("更多发送方式")
+	tester.Frame()
+	if attachMenuOpen.Get() || hasExactText(tester, "选择文件") {
+		t.Fatalf("busy attach toggle must stay closed, texts=%q", tester.Texts())
+	}
+	// 忙碌期取消已选文件应被忽略。
+	_ = tester.Click("取消已选文件")
+	clearPendingFile()
+	tester.Frame()
+	if pendingLocalFile.Get().LocalFileID != "lf-busy" {
+		t.Fatalf("busy cancel must keep pending file, got %q", pendingLocalFile.Get().LocalFileID)
+	}
+	fileSendBusy.Set(false)
 }

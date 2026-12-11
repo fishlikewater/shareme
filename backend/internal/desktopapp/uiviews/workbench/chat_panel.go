@@ -18,6 +18,12 @@ var (
 	composerSending = ui.NewSignal(false)
 	// chatCommandError 是删除等聊天命令的错误行（成功/重试时清空）。
 	chatCommandError = ui.NewSignal("")
+	// attachMenuOpen 控制「+」发送方式菜单；fileSendBusy 覆盖普通文件
+	// 选择、极速选择与拖放三条路径的互斥；pendingLocalFile 是极速入口
+	// 选定后等待确认发送的本地文件（LocalFileID 为空表示无）。
+	attachMenuOpen   = ui.NewSignal(false)
+	fileSendBusy     = ui.NewSignal(false)
+	pendingLocalFile = ui.NewSignal(appruntime.LocalFileSnapshot{})
 	// chatTailMessageID 是「回到底部」新消息计数的基线：列表贴底时记录
 	// 最后一条消息的 ID；离开底部后其后的消息才算新消息（加载更早历史
 	// 不计入，对齐 v3 尾消息索引语义）。
@@ -103,46 +109,46 @@ func chatPanel() {
 						st.Version().Get()
 						return selectedSessionLabel(st.Snapshot())
 					}).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(textColor))
+					peerBadge(func() bool {
+						st.Version().Get()
+						trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+						return ok && trusted
+					}, "已信任", navActiveBg, tealColor)
+					peerBadge(func() bool {
+						st.Version().Get()
+						trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+						return ok && !trusted
+					}, "未信任", errorSoftBg, errorColor)
+					peerBadge(func() bool {
+						st.Version().Get()
+						_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+						return ok && reachable
+					}, "可连接", navActiveBg, secondaryColor)
+					peerBadge(func() bool {
+						st.Version().Get()
+						_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+						return ok && !reachable
+					}, "连接受限", errorSoftBg, errorColor)
 					ui.Box().Style(s.Grow(1))
-					ui.ButtonBase().
-						OnClick(func() { SetSearchOpen(!searchOpen.Get()) }).
-						Children(func() {
-							ui.Text(func() string {
-								if searchOpen.Get() {
-									return "关闭搜索"
-								}
-								return "搜索"
-							}).Style(s.FontSize(10), s.TextColor(secondaryColor))
-						})
+					chatIconButton(func() string {
+						if searchOpen.Get() {
+							return "关闭搜索"
+						}
+						return "搜索"
+					}, searchOpen, func() { SetSearchOpen(!searchOpen.Get()) }, drawSearchIcon)
 					ui.Show(func() bool {
 						st.Version().Get()
 						window := st.ChatWindow()
 						return window.ConversationID != "" &&
 							len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)) > 0
 					}, func() {
-						ui.ButtonBase().
-							OnClick(toggleSelectionMode).
-							Children(func() {
-								ui.Text(func() string {
-									if selectionMode.Get() {
-										return "退出批量管理"
-									}
-									return "批量管理"
-								}).Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
+						chatIconButton(func() string {
+							if selectionMode.Get() {
+								return "退出批量管理"
+							}
+							return "批量管理"
+						}, selectionMode, toggleSelectionMode, drawBatchIcon)
 					})
-					ui.Show(func() bool {
-						st.Version().Get()
-						return st.ChatWindow().ConversationID != ""
-					}, func() {
-						ui.ButtonBase().
-							OnClick(func() { openRenameDialog(st) }).
-							Children(func() {
-								ui.Text("重命名").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-					})
-					ui.Text("聊天（文本/文件/搜索/管理/重命名）").
-						Style(s.FontSize(10), s.TextColor(mutedColor))
 				})
 			ui.Show(searchOpen, chatSearchPanel)
 			ui.Text(func() string {
@@ -415,6 +421,9 @@ func resetChatAssistState() {
 	renameBusy.Set(false)
 	renameError.Set("")
 	renameDraft.Set("")
+	attachMenuOpen.Set(false)
+	fileSendBusy.Set(false)
+	pendingLocalFile.Set(appruntime.LocalFileSnapshot{})
 	closeImageViewer()
 }
 
@@ -429,31 +438,328 @@ func selectedSessionStatusColor(sn appruntime.BootstrapSnapshot) s.Color {
 	return serviceStatusColor(SessionStatusTone(nil))
 }
 
+// NotifyPickLocalFileResult 应用极速入口的文件选择结果：成功在发起会话
+// 仍选中时展示待发送条，失败写错误行；取消由壳单独通知；忙碌态总解除。
+func NotifyPickLocalFileResult(conversationID string, file appruntime.LocalFileSnapshot, err error) {
+	fileSendBusy.Set(false)
+	if selectedConversationID.Get() != conversationID {
+		return
+	}
+	if err != nil {
+		chatCommandError.Set("选择文件失败")
+		return
+	}
+	chatCommandError.Set("")
+	pendingLocalFile.Set(file)
+}
+
+// NotifyPickFileCancelled 解除文件选择忙碌态：用户取消系统对话框，不写错误。
+func NotifyPickFileCancelled() {
+	fileSendBusy.Set(false)
+}
+
+// NotifyFileSendResult 应用文件发送结果：成功清空待发送条与错误行，失败
+// 在当前会话写「发送文件失败」；切换会话后的结果不污染新会话。
+func NotifyFileSendResult(conversationID string, ok bool) {
+	fileSendBusy.Set(false)
+	if selectedConversationID.Get() != conversationID {
+		return
+	}
+	if ok {
+		chatCommandError.Set("")
+		pendingLocalFile.Set(appruntime.LocalFileSnapshot{})
+		return
+	}
+	chatCommandError.Set("发送文件失败")
+}
+
 func chatComposer() {
-	ui.Row().
-		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+	ui.Column().
+		Style(s.Width(s.Fill), s.Gap(6)).
 		Children(func() {
-			ui.TextInput(composerDraft).
-				Placeholder("输入消息，Enter 发送").
-				OnSubmit(submitChat).
-				ReadOnly(composerSending).
-				Style(s.Grow(1))
-			ui.ButtonBase().
-				AccessDisabled(composerSending).
-				Style(
-					s.PaddingX(14), s.PaddingY(8), s.Radius(8),
-					s.Background(func() s.Color {
-						if composerSending.Get() {
-							return sendButtonBusyBg
-						}
-						return tealColor
-					}),
-				).
-				OnClick(submitChat).
+			ui.Show(func() bool { return pendingLocalFile.Get().LocalFileID != "" }, pendingFileCard)
+			ui.Show(func() bool { return attachMenuOpen.Get() }, attachMenu)
+			ui.Row().
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+				OnFileDrop(handleComposerFileDrop).
 				Children(func() {
-					ui.Text("发送").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(onAccent))
+					attachToggle()
+					ui.TextInput(composerDraft).
+						Placeholder("输入消息，Enter 发送").
+						OnSubmit(submitChat).
+						ReadOnly(composerSending).
+						Style(s.Grow(1))
+					ui.ButtonBase().
+						AccessDisabled(composerSending).
+						Style(
+							s.PaddingX(14), s.PaddingY(8), s.Radius(8),
+							s.Background(func() s.Color {
+								if composerSending.Get() {
+									return sendButtonBusyBg
+								}
+								return tealColor
+							}),
+						).
+						OnClick(submitChat).
+						Children(func() {
+							ui.Text("发送").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(onAccent))
+						})
 				})
 		})
+}
+
+// attachToggle 绘制「+」发送方式入口，a11y 名对齐 v3 更多发送方式。
+func attachToggle() {
+	ui.ButtonBase().
+		Label("更多发送方式").
+		AccessDisabled(fileSendBusy).
+		Style(
+			s.Width(30), s.Height(30), s.Radius(8),
+			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+			s.Background(func() s.Color {
+				if attachMenuOpen.Get() {
+					return navActiveBg
+				}
+				return s.RGBA(0, 0, 0, 0)
+			}),
+			s.Align(s.Center), s.Justify(s.Center),
+		).
+		// 文件选择/发送期间入口不可用：AccessDisabled 仅是 a11y 语义，
+		// 指针点击仍会到达 OnClick，故在此显式忽略忙碌期点击。
+		OnClick(func() {
+			if fileSendBusy.Get() {
+				return
+			}
+			attachMenuOpen.Set(!attachMenuOpen.Get())
+		}).
+		Children(func() {
+			ui.Text("+").Style(s.FontSize(16), s.TextColor(secondaryColor))
+		})
+}
+
+// attachMenu 对齐 v3 附件菜单：选择文件（普通）与极速发送大文件。
+func attachMenu() {
+	ui.Column().
+		Style(
+			s.Width(s.Fill), s.Gap(2), s.Padding(6), s.Radius(10),
+			s.Background(fileCardBg),
+			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+		).
+		Children(func() {
+			attachMenuItem("选择文件", pickFileToSend)
+			attachMenuItem("极速发送大文件", pickAcceleratedFile)
+		})
+}
+
+func attachMenuItem(label string, action func()) {
+	ui.ButtonBase().
+		AccessDisabled(fileSendBusy).
+		Style(s.Width(s.Fill), s.PaddingX(10), s.PaddingY(6), s.Radius(6)).
+		OnClick(action).
+		Children(func() {
+			ui.Text(label).Style(s.FontSize(11), s.TextColor(textColor))
+		})
+}
+
+// pendingFileCard 对齐 v3 待发送附件条：文件名、大小、极速条件与发送/取消。
+func pendingFileCard() {
+	file := pendingLocalFile.Get()
+	eligibility, eligibilityColor := "不满足极速条件", statusWarn
+	if file.AcceleratedEligible {
+		eligibility, eligibilityColor = "满足极速条件", statusOK
+	}
+	sendLabel := "发送已选文件"
+	if file.AcceleratedEligible {
+		sendLabel = "发送已选大文件"
+	}
+	if fileSendBusy.Get() {
+		sendLabel = "发送中..."
+	}
+	ui.Row().
+		Style(
+			s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+			s.PaddingX(10), s.PaddingY(8), s.Radius(10),
+			s.Background(fileCardBg),
+		).
+		Children(func() {
+			ui.Column().
+				Style(s.Grow(1), s.Gap(2)).
+				Children(func() {
+					ui.Text("已选本地文件").Style(s.FontSize(9), s.TextColor(mutedColor))
+					ui.Text(file.DisplayName).
+						Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+					ui.Row().
+						Style(s.Gap(8), s.Align(s.Center)).
+						Children(func() {
+							ui.Text(eligibility).Style(s.FontSize(9), s.TextColor(eligibilityColor))
+							ui.Text(formatFileSize(file.Size)).Style(s.FontSize(9), s.TextColor(mutedColor))
+						})
+				})
+			ui.Row().
+				Style(s.Gap(6), s.Align(s.Center)).
+				Children(func() {
+					ui.ButtonBase().
+						AccessDisabled(fileSendBusy).
+						Style(s.PaddingX(10), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
+						OnClick(sendPendingFile).
+						Children(func() {
+							ui.Text(sendLabel).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(onAccent))
+						})
+					ui.ButtonBase().
+						Label("取消已选文件").
+						AccessDisabled(fileSendBusy).
+						Style(s.PaddingX(10), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
+						OnClick(clearPendingFile).
+						Children(func() {
+							ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
+						})
+				})
+		})
+}
+
+// pickFileToSend 走普通文件入口：壳内打开系统文件框并直接发送。
+func pickFileToSend() {
+	attachMenuOpen.Set(false)
+	conversationID := selectedConversationID.Get()
+	if fileSendBusy.Get() || conversationID == "" || viewHooks.OnSendFile == nil {
+		return
+	}
+	fileSendBusy.Set(true)
+	chatCommandError.Set("")
+	viewHooks.OnSendFile(conversationID)
+}
+
+// pickAcceleratedFile 走极速入口：壳内选择本地文件后回填待发送条。
+func pickAcceleratedFile() {
+	attachMenuOpen.Set(false)
+	conversationID := selectedConversationID.Get()
+	if fileSendBusy.Get() || conversationID == "" || viewHooks.OnPickLocalFile == nil {
+		return
+	}
+	fileSendBusy.Set(true)
+	chatCommandError.Set("")
+	viewHooks.OnPickLocalFile(conversationID)
+}
+
+// sendPendingFile 确认发送极速入口选定的本地文件。
+func sendPendingFile() {
+	file := pendingLocalFile.Get()
+	conversationID := selectedConversationID.Get()
+	if fileSendBusy.Get() || file.LocalFileID == "" || conversationID == "" || viewHooks.OnSendAcceleratedFile == nil {
+		return
+	}
+	fileSendBusy.Set(true)
+	chatCommandError.Set("")
+	viewHooks.OnSendAcceleratedFile(conversationID, file.LocalFileID)
+}
+
+func clearPendingFile() {
+	if fileSendBusy.Get() {
+		return
+	}
+	pendingLocalFile.Set(appruntime.LocalFileSnapshot{})
+}
+
+// selectedPeerBadgeInfo 取当前会话对端的信任/可达状态；对端缺失时 ok=false。
+func selectedPeerBadgeInfo(sn appruntime.BootstrapSnapshot) (trusted, reachable, ok bool) {
+	id := selectedConversationID.Get()
+	for _, conv := range sn.Conversations {
+		if conv.ConversationID != id {
+			continue
+		}
+		for _, peer := range sn.Peers {
+			if peer.DeviceID == conv.PeerDeviceID {
+				return peer.Trusted, peer.Reachable, true
+			}
+		}
+		return false, false, false
+	}
+	return false, false, false
+}
+
+// peerBadge 绘制头部对端状态徽标（已信任/未信任、可连接/连接受限），
+// 显隐由独立条件驱动，避免同一 Show 内换文案导致状态变化不刷新。
+func peerBadge(visible func() bool, text string, bg, fg s.Color) {
+	ui.Show(visible, func() {
+		ui.Box().
+			Style(s.PaddingX(6), s.PaddingY(2), s.Radius(7), s.Background(bg)).
+			Children(func() {
+				ui.Text(text).Style(s.FontSize(9), s.TextColor(fg))
+			})
+	})
+}
+
+// chatIconButton 绘制头部紧凑图标按钮：30×30、圆角、1px 边框、激活底色，
+// 悬停时淡底色反馈。
+func chatIconButton(label func() string, active *ui.Signal[bool], action func(), draw func()) {
+	ui.ButtonBase().
+		Label(label).
+		Style(
+			s.Width(30), s.Height(30), s.Radius(8),
+			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+			s.Background(func() s.Color {
+				if active.Get() {
+					return navActiveBg
+				}
+				return s.RGBA(0, 0, 0, 0)
+			}),
+			s.Hover(s.Background(navActiveBg)),
+			s.Align(s.Center), s.Justify(s.Center),
+		).
+		OnClick(action).
+		Children(draw)
+}
+
+// drawSearchIcon 自绘放大镜：9px 圆环 + 45° 短柄（对齐 v3 svg 图标语义）。
+func drawSearchIcon() {
+	ui.Box().
+		Style(s.Width(16), s.Height(16)).
+		Children(func() {
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(1), s.Top(1),
+					s.Width(9), s.Height(9), s.Radius(5),
+					s.BorderWidth(1.5), s.BorderColor(secondaryColor),
+				)
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorBottomRight, s.AnchorBottomRight),
+					s.Right(2), s.Bottom(1),
+					s.Width(2), s.Height(5), s.Radius(1),
+					s.Background(secondaryColor),
+					s.Rotate(-45),
+				)
+		})
+}
+
+// drawBatchIcon 自绘批量清单：两行圆点 + 短横线（对齐 v3 svg 图标语义）。
+func drawBatchIcon() {
+	mkRow := func() {
+		ui.Row().
+			Style(s.Gap(3), s.Align(s.Center)).
+			Children(func() {
+				ui.Box().Style(s.Width(3), s.Height(3), s.Radius(1), s.Background(secondaryColor))
+				ui.Box().Style(s.Width(8), s.Height(2), s.Radius(1), s.Background(secondaryColor))
+			})
+	}
+	ui.Column().
+		Style(s.Gap(3)).
+		Children(func() {
+			mkRow()
+			mkRow()
+		})
+}
+
+// handleComposerFileDrop 对齐 v3 拖放语义：发送首个文件，发送期间忽略。
+func handleComposerFileDrop(paths []string) {
+	conversationID := selectedConversationID.Get()
+	if len(paths) == 0 || fileSendBusy.Get() || conversationID == "" || viewHooks.OnSendDroppedFile == nil {
+		return
+	}
+	fileSendBusy.Set(true)
+	chatCommandError.Set("")
+	viewHooks.OnSendDroppedFile(conversationID, paths[0])
 }
 
 func submitChat() {

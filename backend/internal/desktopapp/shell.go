@@ -2,6 +2,7 @@ package desktopapp
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"shareme/backend/internal/desktopapp/uiviews/floatball"
 	"shareme/backend/internal/desktopapp/uiviews/store"
 	"shareme/backend/internal/desktopapp/uiviews/workbench"
+	"shareme/backend/internal/localfile"
 	"shareme/backend/internal/updater"
 )
 
@@ -56,6 +58,58 @@ func (s *mygoShell) setup() {
 					workbench.NotifySendResult(conversationID, ok, errMsg)
 				})
 			}, conversationID, body)
+		},
+		OnSendFile: func(conversationID string) {
+			go func() {
+				_, err := s.desktopApp.SendFile(conversationID)
+				if err != nil && !errors.Is(err, localfile.ErrPickerCancelled) {
+					log.Printf("send file: %v", err)
+				}
+				s.win.Update(func() {
+					if err != nil && errors.Is(err, localfile.ErrPickerCancelled) {
+						workbench.NotifyPickFileCancelled()
+						return
+					}
+					workbench.NotifyFileSendResult(conversationID, err == nil)
+				})
+			}()
+		},
+		OnPickLocalFile: func(conversationID string) {
+			go func() {
+				file, err := s.desktopApp.PickLocalFile()
+				if err != nil && !errors.Is(err, localfile.ErrPickerCancelled) {
+					log.Printf("pick local file: %v", err)
+				}
+				s.win.Update(func() {
+					if err != nil && errors.Is(err, localfile.ErrPickerCancelled) {
+						workbench.NotifyPickFileCancelled()
+						return
+					}
+					workbench.NotifyPickLocalFileResult(conversationID, file, err)
+				})
+			}()
+		},
+		OnSendAcceleratedFile: func(conversationID, localFileID string) {
+			go func() {
+				_, err := s.desktopApp.SendAcceleratedFile(conversationID, localFileID)
+				if err != nil {
+					log.Printf("send accelerated file: %v", err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyFileSendResult(conversationID, err == nil)
+				})
+			}()
+		},
+		OnSendDroppedFile: func(conversationID, path string) {
+			go func() {
+				_, err := s.desktopApp.SendFilePath(conversationID, path)
+				if err != nil {
+					log.Printf("send dropped file: %v", err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyFileSendResult(conversationID, err == nil)
+				})
+			}()
 		},
 		OnDeleteMessage: func(conversationID, messageID string) {
 			deleteChatMessage(store.Default(), s.desktopApp.RemoveMessage, func(_ string, err error) {

@@ -96,6 +96,85 @@ func TestUnreadBadgeFollowsStore(t *testing.T) {
 	}
 }
 
+func TestBallCenterLabelShowsOnlineCount(t *testing.T) {
+	st := resetStore(t)
+	SetMode(ModeBall)
+	SetHooks(Hooks{OnToggleWorkbench: func() {}, BuildMenu: func(*ui.Menu) {}})
+	defer SetHooks(Hooks{})
+
+	st.Apply(api.Event{EventSeq: 1, Kind: "peer.updated", Payload: appruntime.PeerSnapshot{
+		DeviceID: "p1", Online: true,
+	}})
+	tester := ui.NewTester(View, 72, 72)
+	defer tester.Close()
+	if !tester.HasText("1") || !tester.HasText("在线") {
+		t.Fatalf("online center label missing, texts=%q", tester.Texts())
+	}
+
+	st.Apply(api.Event{EventSeq: 2, Kind: "peer.updated", Payload: appruntime.PeerSnapshot{
+		DeviceID: "p1", Online: false,
+	}})
+	tester.Frame()
+	if !tester.HasText("空闲") || tester.HasText("在线") {
+		t.Fatalf("idle center label wrong, texts=%q", tester.Texts())
+	}
+}
+
+func TestBallCenterLabelShowsTransferPercent(t *testing.T) {
+	st := resetStore(t)
+	SetMode(ModeBall)
+	SetHooks(Hooks{OnToggleWorkbench: func() {}, BuildMenu: func(*ui.Menu) {}})
+	defer SetHooks(Hooks{})
+
+	st.Apply(api.Event{EventSeq: 1, Kind: "transfer.updated", Payload: appruntime.TransferSnapshot{
+		TransferID: "t1", Active: true, FileSize: 100, BytesTransferred: 42, ProgressPercent: 42,
+	}})
+	tester := ui.NewTester(View, 72, 72)
+	defer tester.Close()
+	if !tester.HasText("42%") || !tester.HasText("传输") {
+		t.Fatalf("transfer center label missing, texts=%q", tester.Texts())
+	}
+
+	st.Apply(api.Event{EventSeq: 2, Kind: "transfer.updated", Payload: appruntime.TransferSnapshot{
+		TransferID: "t1", Active: false, ProgressPercent: 42,
+	}})
+	tester.Frame()
+	if tester.HasText("42%") || tester.HasText("传输") {
+		t.Fatalf("inactive transfer must clear center label, texts=%q", tester.Texts())
+	}
+}
+
+func TestBallCenterLabelShowsUnreadAndHidesInBarMode(t *testing.T) {
+	st := resetStore(t)
+	SetMode(ModeBall)
+	SetHooks(Hooks{OnToggleWorkbench: func() {}, BuildMenu: func(*ui.Menu) {}})
+	defer SetHooks(Hooks{})
+
+	st.Apply(api.Event{EventSeq: 1, Kind: "conversation.updated", Payload: appruntime.ConversationSnapshot{
+		ConversationID: "c1", UnreadCount: 4,
+	}})
+	tester := ui.NewTester(View, 72, 72)
+	defer tester.Close()
+	// 计数 4 必须出现两次：右上角未读角标 + 中央主标签；
+	// 只断言存在会被角标单独满足，不能证明中央读数。
+	count4 := 0
+	for _, text := range tester.Texts() {
+		if text == "4" {
+			count4++
+		}
+	}
+	if !tester.HasText("未读") || count4 != 2 {
+		t.Fatalf("unread center label must show count 4 (badge+center), count=%d texts=%q", count4, tester.Texts())
+	}
+
+	SetMode(ModeVBar)
+	tester.Frame()
+	if tester.HasText("未读") || tester.HasText("空闲") {
+		t.Fatalf("bar mode must hide center label, texts=%q", tester.Texts())
+	}
+	defer SetMode(ModeBall)
+}
+
 func TestFileDropHooks(t *testing.T) {
 	resetStore(t)
 	SetMode(ModeBall)

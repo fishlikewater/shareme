@@ -18,6 +18,8 @@ var (
 	pairingPeerID = ui.NewSignal("")
 	// deviceCommandError 展示跨视图设备命令失败（配对/删除/新建会话等）。
 	deviceCommandError = ui.NewSignal("")
+	// deviceMenuOpenID 是展开了「···」操作的设备 ID（同时最多一个）。
+	deviceMenuOpenID = ui.NewSignal("")
 )
 
 func currentTrustedDevices(st *store.Store) []DeviceItem {
@@ -30,6 +32,7 @@ func resetDeviceAssistState() {
 	activeDeviceID.Set("")
 	pairingPeerID.Set("")
 	deviceCommandError.Set("")
+	deviceMenuOpenID.Set("")
 	deletePeerBusy.Set(false)
 	addAddressDraft.Set("")
 	addBusy.Set(false)
@@ -149,32 +152,130 @@ func devicesPanel() {
 
 func deviceRow(item DeviceItem) {
 	st := store.Default()
+	menuOpen := func() bool { return deviceMenuOpenID.Get() == item.DeviceID }
+	ui.Column().
+		Style(s.Width(s.Fill), s.Gap(2)).
+		ContextMenu(func(*ui.Menu) {
+			// 对齐 v3：右键行直接展开行内操作菜单（空菜单不弹原生层）。
+			openDeviceMenu(item.DeviceID)
+		}).
+		Children(func() {
+			ui.Row().
+				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
+				Children(func() {
+					ui.ButtonBase().
+						Label(fmt.Sprintf("%s，已配对，%d 个会话", item.DisplayName, item.SessionCount)).
+						OnClick(func() {
+							deviceMenuOpenID.Set("")
+							activeDeviceID.Set(item.DeviceID)
+						}).
+						Style(
+							s.Grow(1),
+							s.PaddingX(8),
+							s.PaddingY(6),
+							s.Radius(10),
+							s.Gap(8),
+							s.Align(s.Center),
+							s.Background(func() s.Color {
+								if effectiveDeviceID(currentTrustedDevices(st)) == item.DeviceID {
+									return navActiveBg
+								}
+								return s.RGBA(0, 0, 0, 0)
+							}),
+						).
+						Children(func() {
+							deviceAvatar(item)
+							ui.Column().
+								Style(s.Grow(1), s.Gap(2)).
+								Children(func() {
+									deviceRowTop(item)
+									deviceRowBottom(item)
+								})
+						})
+					deviceMenuToggle(item, menuOpen)
+				})
+			ui.Show(menuOpen, func() {
+				ui.Row().
+					Style(s.Width(s.Fill), s.Gap(6), s.PaddingX(8)).
+					Children(func() {
+						sessionMenuButton("备注", secondaryColor, func() {
+							deviceMenuOpenID.Set("")
+							openPeerRenameForDevice(item.DeviceID)
+						})
+						pinLabel := "置顶"
+						if item.Pinned {
+							pinLabel = "取消置顶"
+						}
+						sessionMenuButton(pinLabel, secondaryColor, func() {
+							deviceMenuOpenID.Set("")
+							togglePeerPinned(item)
+						})
+						sessionMenuButton("删除设备", errorColor, func() {
+							deviceMenuOpenID.Set("")
+							openDeletePeerForDevice(item.DeviceID)
+						})
+					})
+			})
+		})
+}
+
+// openDeviceMenu 展开指定设备的行内操作菜单（右键与「···」共用入口）。
+func openDeviceMenu(deviceID string) {
+	deviceMenuOpenID.Set(deviceID)
+}
+
+// deviceMenuToggle 绘制行尾「···」按钮，a11y 名对齐 v3「{设备名} 操作」。
+func deviceMenuToggle(item DeviceItem, menuOpen func() bool) {
 	ui.ButtonBase().
-		Label(fmt.Sprintf("%s，已配对，%d 个会话", item.DisplayName, item.SessionCount)).
-		OnClick(func() { activeDeviceID.Set(item.DeviceID) }).
+		Label(item.DisplayName+" 操作").
 		Style(
-			s.Width(s.Fill),
-			s.PaddingX(8),
-			s.PaddingY(6),
-			s.Radius(10),
-			s.Gap(8),
-			s.Align(s.Center),
+			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			s.Background(func() s.Color {
-				if effectiveDeviceID(currentTrustedDevices(st)) == item.DeviceID {
+				if menuOpen() {
 					return navActiveBg
 				}
 				return s.RGBA(0, 0, 0, 0)
 			}),
 		).
+		OnClick(func() {
+			if menuOpen() {
+				deviceMenuOpenID.Set("")
+				return
+			}
+			openDeviceMenu(item.DeviceID)
+		}).
 		Children(func() {
-			deviceAvatar(item)
-			ui.Column().
-				Style(s.Grow(1), s.Gap(2)).
-				Children(func() {
-					deviceRowTop(item)
-					deviceRowBottom(item)
-				})
+			ui.Text("···").Style(s.FontSize(12), s.TextColor(mutedColor))
 		})
+}
+
+// openPeerRenameForDevice 按设备 ID 打开备注对话框（行菜单目标与选中解耦）。
+func openPeerRenameForDevice(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	peerRenameTargetID.Set(deviceID)
+	peerRenameDraft.Set(deviceSnapshotName(store.Default(), deviceID))
+	peerRenameError.Set("")
+	peerRenameBusy.Set(false)
+	peerRenameOpen.Set(true)
+}
+
+// openDeletePeerForDevice 按设备 ID 打开解除配对确认框。
+func openDeletePeerForDevice(deviceID string) {
+	if deviceID == "" || deletePeerBusy.Get() {
+		return
+	}
+	deletePeerTargetID.Set(deviceID)
+	deletePeerConfirmOpen.Set(true)
+}
+
+// togglePeerPinned 按行内设备快照切换置顶（不依赖详情区选中）。
+func togglePeerPinned(item DeviceItem) {
+	if viewHooks.OnSetPeerPinned == nil {
+		return
+	}
+	viewHooks.OnSetPeerPinned(item.DeviceID, !item.Pinned)
 }
 
 func deviceAvatar(item DeviceItem) {

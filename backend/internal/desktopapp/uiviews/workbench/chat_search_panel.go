@@ -63,6 +63,7 @@ func ResetChatSessionOnSwitch() {
 	resetChatSearch()
 	exitSelectionMode()
 	renameOpen.Set(false)
+	renameTargetID.Set("")
 	renameBusy.Set(false)
 	renameError.Set("")
 	closeImageViewer()

@@ -255,7 +255,7 @@ func settingsPanel(st *store.Store) {
 						Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
 					ui.Text(func() string {
 						return settingsCommandError.Get()
-					}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+					}).Style(s.FontSize(11), s.TextColor(errorColor))
 					generalSettingsCard()
 					updateCard()
 					issuesCard(st)
@@ -327,7 +327,7 @@ func generalSettingsCard() {
 			}).Style(s.FontSize(10), s.TextColor(tealColor))
 			ui.Text(func() string {
 				return settingsError.Get()
-			}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(10), s.TextColor(errorColor))
 		})
 }
 
@@ -403,7 +403,7 @@ func updateCard() {
 			}, func() {
 				ui.Text(func() string {
 					return updateErrorLine()
-				}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+				}).Style(s.FontSize(11), s.TextColor(errorColor))
 			})
 			ui.Show(func() bool {
 				return !(updateState.Get().Loaded && updateState.Get().Phase == "error")

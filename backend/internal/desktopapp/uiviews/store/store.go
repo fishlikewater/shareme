@@ -419,6 +419,24 @@ func (s *Store) RemovePeer(deviceID string) {
 	s.bump()
 }
 
+// RemoveConversation 移除会话及其消息与传输记录（如删除会话成功），
+// 不做 seq 门槛；匹配的聊天窗口与未读分界一并清空。
+func (s *Store) RemoveConversation(conversationID string) {
+	if conversationID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.snapshot = removeConversation(s.snapshot, conversationID)
+	if s.chatWindow.ConversationID == conversationID {
+		s.chatWindow = ChatWindow{}
+	}
+	if s.unreadBoundary.ConversationID == conversationID {
+		s.unreadBoundary = UnreadBoundary{}
+	}
+	s.mu.Unlock()
+	s.bump()
+}
+
 // SetLocalDeviceName 覆盖快照本机名（保存设置成功后同步导航与设置侧栏）。
 func (s *Store) SetLocalDeviceName(name string) {
 	if name == "" {

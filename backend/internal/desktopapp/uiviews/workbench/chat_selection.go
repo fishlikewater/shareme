@@ -151,7 +151,7 @@ func selectionToolbar(st *store.Store) {
 					}
 					deleteConfirmOpen.Set(true)
 				}).
-				Style(s.PaddingX(10), s.PaddingY(4), s.Radius(6), s.Background(s.RGB(220, 80, 60))).
+				Style(s.PaddingX(10), s.PaddingY(4), s.Radius(6), s.Background(dangerBg)).
 				Children(func() {
 					ui.Text(func() string {
 						return "删除所选(" + strconv.Itoa(selectionCount()) + ")"
@@ -187,7 +187,7 @@ func deleteSelectedConfirm() {
 							})
 						ui.ButtonBase().
 							OnClick(confirmDeleteSelected).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(s.RGB(220, 80, 60))).
+							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(dangerBg)).
 							Children(func() {
 								ui.Text("确认删除").Style(s.FontSize(10), s.TextColor(onAccent))
 							})

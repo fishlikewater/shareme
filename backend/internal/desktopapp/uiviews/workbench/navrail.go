@@ -47,19 +47,6 @@ const (
 	StatusToneError
 )
 
-var (
-	railBg      = s.RGB(247, 247, 247)
-	tealColor   = s.RGB(15, 118, 110)
-	onAccent    = s.RGB(255, 255, 255)
-	mutedColor  = s.RGB(138, 143, 153)
-	navActiveBg = s.RGB(233, 234, 234)
-	badgeBg     = s.RGB(229, 72, 77)
-	statusOK    = s.RGB(18, 183, 106)
-	statusWarn  = s.RGB(247, 144, 9)
-	statusError = s.RGB(180, 35, 24)
-	statusMuted = s.RGB(184, 188, 194)
-)
-
 // navRail 绘制 64px 导航栏：短名头像、设备名、四入口、折叠按钮、服务状态点。
 // 折叠按钮与状态点置于入口列表之后而非栏底：mygo v1.0.0-beta.6 实机 GPU
 // 渲染不绘制列内 Grow 占位符之后的兄弟节点（ui.Tester 软件渲染正常），

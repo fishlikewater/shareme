@@ -84,6 +84,17 @@ func (s *mygoShell) setup() {
 				})
 			}()
 		},
+		OnDeleteConversation: func(conversationID string) {
+			go func() {
+				err := s.desktopApp.DeleteConversation(conversationID)
+				if err != nil {
+					log.Printf("delete conversation %s: %v", conversationID, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyDeleteConversationResult(conversationID, err)
+				})
+			}()
+		},
 		OnSearchText: func(conversationID, query string) {
 			searcher.Search(s.desktopApp.SearchMessages, func(conversationID, query string, hits []appruntime.MessageSearchHitSnapshot, err error) {
 				s.win.Update(func() {

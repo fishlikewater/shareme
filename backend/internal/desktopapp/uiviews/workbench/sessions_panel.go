@@ -17,6 +17,21 @@ func SetSelectedConversationID(id string) { selectedConversationID.Set(id) }
 
 func SelectedConversationIDSignal() *ui.Signal[string] { return selectedConversationID }
 
+var (
+	// sessionMenuOpenID 是展开了「···」操作的会话 ID（同时最多一个）。
+	sessionMenuOpenID   = ui.NewSignal("")
+	sessionCommandError = ui.NewSignal("")
+)
+
+// resetSessionAssistState 复位会话行菜单、命令错误行与删除确认框（测试辅助）。
+func resetSessionAssistState() {
+	sessionMenuOpenID.Set("")
+	sessionCommandError.Set("")
+	deleteConversationConfirmOpen.Set(false)
+	deleteConversationTargetID.Set("")
+	deleteConversationBusy.Set(false)
+}
+
 // selectSessionByID 置选中信号并交给壳（壳负责异步标记已读）；
 // 切换会话时清空上一个会话残留的发送/命令错误提示。
 func selectSessionByID(id string) {
@@ -30,8 +45,6 @@ func selectSessionByID(id string) {
 		viewHooks.OnSelectConversation(id)
 	}
 }
-
-var avatarBg = s.RGB(15, 118, 110)
 
 // sessionsPanel 绘制会话侧栏：表头计数、刷新错误提示、会话列表、
 // 空态；列表用 ScrollView 作为唯一增长元素（G-6 渲染约束）。
@@ -53,7 +66,10 @@ func sessionsPanel() {
 			ui.Text(func() string {
 				st.Version().Get()
 				return st.SyncError()
-			}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(11), s.TextColor(errorColor))
+			ui.Text(func() string {
+				return sessionCommandError.Get()
+			}).Style(s.FontSize(11), s.TextColor(errorColor))
 			ui.ScrollView().
 				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {
@@ -82,30 +98,92 @@ func sessionItemsSource(st *store.Store) func() []SessionItem {
 }
 
 func sessionRow(item SessionItem) {
+	menuOpen := func() bool { return sessionMenuOpenID.Get() == item.ConversationID }
+	ui.Column().
+		Style(s.Width(s.Fill), s.Gap(2)).
+		Children(func() {
+			ui.Row().
+				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
+				Children(func() {
+					ui.ButtonBase().
+						Style(
+							s.Grow(1),
+							s.PaddingX(8),
+							s.PaddingY(6),
+							s.Radius(10),
+							s.Gap(8),
+							s.Align(s.Center),
+							s.Background(func() s.Color {
+								if selectedConversationID.Get() == item.ConversationID {
+									return navActiveBg
+								}
+								return s.RGBA(0, 0, 0, 0)
+							}),
+						).
+						OnClick(func() {
+							sessionMenuOpenID.Set("")
+							selectSessionByID(item.ConversationID)
+						}).
+						Children(func() {
+							sessionAvatar(item)
+							ui.Column().
+								Style(s.Grow(1), s.Gap(2)).
+								Children(func() {
+									sessionTopLine(item)
+									sessionBottomLine(item)
+								})
+						})
+					sessionMenuToggle(item, menuOpen)
+				})
+			ui.Show(menuOpen, func() {
+				ui.Row().
+					Style(s.Width(s.Fill), s.Gap(6), s.PaddingX(8)).
+					Children(func() {
+						sessionMenuButton("重命名会话", secondaryColor, func() {
+							sessionMenuOpenID.Set("")
+							openRenameDialogForID(store.Default(), item.ConversationID)
+						})
+						sessionMenuButton("删除会话", errorColor, func() {
+							sessionMenuOpenID.Set("")
+							openDeleteConversationConfirm(store.Default(), item.ConversationID)
+						})
+					})
+			})
+		})
+}
+
+// sessionMenuToggle 绘制行尾「···」按钮，a11y 名对齐 v3「{会话名} 操作」。
+func sessionMenuToggle(item SessionItem, menuOpen func() bool) {
 	ui.ButtonBase().
+		Label(SessionLabel(item)+" 操作").
 		Style(
-			s.Width(s.Fill),
-			s.PaddingX(8),
-			s.PaddingY(6),
-			s.Radius(10),
-			s.Gap(8),
-			s.Align(s.Center),
+			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			s.Background(func() s.Color {
-				if selectedConversationID.Get() == item.ConversationID {
+				if menuOpen() {
 					return navActiveBg
 				}
 				return s.RGBA(0, 0, 0, 0)
 			}),
 		).
-		OnClick(func() { selectSessionByID(item.ConversationID) }).
+		OnClick(func() {
+			if menuOpen() {
+				sessionMenuOpenID.Set("")
+				return
+			}
+			sessionMenuOpenID.Set(item.ConversationID)
+		}).
 		Children(func() {
-			sessionAvatar(item)
-			ui.Column().
-				Style(s.Grow(1), s.Gap(2)).
-				Children(func() {
-					sessionTopLine(item)
-					sessionBottomLine(item)
-				})
+			ui.Text("···").Style(s.FontSize(12), s.TextColor(secondaryColor))
+		})
+}
+
+// sessionMenuButton 绘制行内操作项（重命名会话/删除会话）。
+func sessionMenuButton(label string, color s.Color, onClick func()) {
+	ui.ButtonBase().
+		Style(s.PaddingX(8), s.PaddingY(4), s.Radius(6), s.Background(navActiveBg)).
+		OnClick(onClick).
+		Children(func() {
+			ui.Text(label).Style(s.FontSize(10), s.TextColor(color))
 		})
 }
 

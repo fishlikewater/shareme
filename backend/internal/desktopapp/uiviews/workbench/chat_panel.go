@@ -30,8 +30,6 @@ var (
 // chatListEl 指向最近一次构建的消息列表，供回底按钮与高亮滚动使用。
 var chatListEl *ui.ListElement[ChatMessage, string]
 
-var sendButtonBusyBg = s.RGB(148, 163, 184)
-
 // copyTipDuration 对齐 v3 「已复制」提示 1.8s；过期判定发生在 Version tick
 // （工作台 3s 同步刷新）驱动的重渲染，等价简化为 ≤3s 内消失。
 const copyTipDuration = 1800 * time.Millisecond
@@ -196,15 +194,14 @@ func chatPanel() {
 			})
 			ui.Text(func() string {
 				return composerError.Get()
-			}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(10), s.TextColor(errorColor))
 			ui.Text(func() string {
 				return chatCommandError.Get()
-			}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(10), s.TextColor(errorColor))
 			chatComposer()
 		})
 	installChatNavWatches(st)
 	deleteSelectedConfirm()
-	renameDialog(st)
 	imageViewerDialog()
 }
 
@@ -414,6 +411,7 @@ func resetChatAssistState() {
 	chatReturnPending = false
 	exitSelectionMode()
 	renameOpen.Set(false)
+	renameTargetID.Set("")
 	renameBusy.Set(false)
 	renameError.Set("")
 	renameDraft.Set("")
@@ -536,7 +534,7 @@ func highlightBorderWidth(highlighted bool) float32 {
 // 保证两种方向的目标消息都能看出描边。
 func highlightBorderColor(outgoing bool) s.Color {
 	if outgoing {
-		return s.RGB(8, 70, 66)
+		return bubbleOutgoingBorder
 	}
 	return tealColor
 }
@@ -544,14 +542,10 @@ func highlightBorderColor(outgoing bool) s.Color {
 // bubbleActionColor 操作按钮文字色：出站气泡底色深用浅色，入站用次要灰。
 func bubbleActionColor(outgoing bool) s.Color {
 	if outgoing {
-		return s.RGB(209, 245, 240)
+		return bubbleOutgoingMeta
 	}
 	return secondaryColor
 }
-
-var fileCardBg = s.RGB(255, 255, 255)
-var progressTrackBg = s.RGB(226, 232, 240)
-var progressBarBg = s.RGB(15, 118, 110)
 
 // fileMessageCard 对齐 v3 FileMessageCard：方向+时间头、文件名、进度条
 // （active+telemetry 且文件未缺失时）、比例/速率/ETA/状态 meta、缺失态。
@@ -618,7 +612,7 @@ func fileMessageCard(message ChatMessage) {
 					})
 					if fileRemoved {
 						ui.Text("文件已移除").
-							Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+							Style(s.FontSize(10), s.TextColor(errorColor))
 					}
 					if showProgress {
 						ui.Row().
@@ -653,7 +647,7 @@ func fileMessageCard(message ChatMessage) {
 							ui.Text(transferStateLabel(state)).
 								Style(s.FontSize(9), s.TextColor(func() s.Color {
 									if state == "failed" {
-										return s.RGB(180, 35, 24)
+										return errorColor
 									}
 									return mutedColor
 								}))
@@ -692,16 +686,16 @@ func chatBubbleRow(message ChatMessage) {
 					s.BorderColor(highlightBorderColor(outgoing)),
 					s.Background(func() s.Color {
 						if outgoing {
-							return tealColor
+							return bubbleOutgoingBg
 						}
-						return onAccent
+						return bubbleIncomingBg
 					}),
 				).
 				Children(func() {
 					ui.Text(chatMessageLabel(message)).
 						Style(s.FontSize(12), s.TextColor(func() s.Color {
 							if outgoing {
-								return onAccent
+								return bubbleOutgoingText
 							}
 							return textColor
 						}))
@@ -715,7 +709,7 @@ func chatBubbleRow(message ChatMessage) {
 						return meta
 					}).Style(s.FontSize(9), s.TextColor(func() s.Color {
 						if outgoing {
-							return s.RGB(209, 245, 240)
+							return bubbleOutgoingMeta
 						}
 						return mutedColor
 					}))

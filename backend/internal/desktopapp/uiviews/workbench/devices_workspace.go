@@ -44,7 +44,7 @@ func deviceWorkspace() {
 			})
 			ui.Text(func() string {
 				return deviceCommandError.Get()
-			}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(11), s.TextColor(errorColor))
 		})
 }
 
@@ -93,9 +93,9 @@ func deviceActions(st *store.Store) {
 				})
 			ui.ButtonBase().
 				OnClick(func() { openDeletePeerConfirm(st) }).
-				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(s.RGBA(180, 35, 24, 0.08))).
+				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(errorSoftBg)).
 				Children(func() {
-					ui.Text("解除配对").Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+					ui.Text("解除配对").Style(s.FontSize(10), s.TextColor(errorColor))
 				})
 		})
 }

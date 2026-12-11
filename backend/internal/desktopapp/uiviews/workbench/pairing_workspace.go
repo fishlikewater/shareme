@@ -62,7 +62,7 @@ func pairingWorkspace() {
 			})
 			ui.Text(func() string {
 				return deviceCommandError.Get()
-			}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(11), s.TextColor(errorColor))
 		})
 }
 
@@ -277,7 +277,7 @@ func pairingButtons(item DeviceItem, pairing appruntime.PairingSnapshot, hasPair
 				})
 			}
 			if pairing.PairingID != "" && pending {
-				pairingButton("拒绝", func() bool { return pairingBusy.Get() }, navActiveBg, s.RGB(180, 35, 24), func() {
+				pairingButton("拒绝", func() bool { return pairingBusy.Get() }, navActiveBg, errorColor, func() {
 					rejectPairing(pairing.PairingID)
 				})
 			}

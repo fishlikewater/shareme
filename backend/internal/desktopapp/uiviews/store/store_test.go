@@ -454,3 +454,53 @@ func TestSetLocalDeviceNameUpdatesSnapshot(t *testing.T) {
 		t.Fatalf("empty name must be ignored, got %q", got)
 	}
 }
+
+func TestRemoveConversationCascadesAndClearsWindow(t *testing.T) {
+	s := newTestStore(1)
+	s.Init(appruntime.BootstrapSnapshot{
+		Conversations: []appruntime.ConversationSnapshot{
+			{ConversationID: "c1", PeerDeviceID: "d1", Name: "目标"},
+			{ConversationID: "c2", PeerDeviceID: "d1", Name: "保留"},
+		},
+		Messages: []appruntime.MessageSnapshot{
+			{MessageID: "m1", ConversationID: "c1"},
+			{MessageID: "m2", ConversationID: "c2"},
+		},
+		Transfers: []appruntime.TransferSnapshot{
+			{TransferID: "t1", MessageID: "m1"},
+			{TransferID: "t2", MessageID: "m2"},
+		},
+	}, 1)
+	s.SetChatWindow(ChatWindow{ConversationID: "c1", NextCursor: "cursor"})
+	s.SetUnreadBoundary(UnreadBoundary{ConversationID: "c1", LastReadAt: "2026-04-10T08:00:00Z"})
+
+	s.RemoveConversation("c1")
+
+	sn := s.Snapshot()
+	if len(sn.Conversations) != 1 || sn.Conversations[0].ConversationID != "c2" {
+		t.Fatalf("conversations = %+v, want only c2", sn.Conversations)
+	}
+	if len(sn.Messages) != 1 || sn.Messages[0].MessageID != "m2" {
+		t.Fatalf("messages = %+v, want only m2", sn.Messages)
+	}
+	if len(sn.Transfers) != 1 || sn.Transfers[0].TransferID != "t2" {
+		t.Fatalf("transfers = %+v, want only t2", sn.Transfers)
+	}
+	if window := s.ChatWindow(); window.ConversationID != "" || window.NextCursor != "" {
+		t.Fatalf("chat window must reset, got %+v", window)
+	}
+	if boundary := s.UnreadBoundary(); boundary.ConversationID != "" {
+		t.Fatalf("unread boundary must reset, got %+v", boundary)
+	}
+
+	// 非目标会话的聊天窗口不受影响；不存在的 ID 无副作用。
+	s.SetChatWindow(ChatWindow{ConversationID: "c2"})
+	s.RemoveConversation("missing")
+	if window := s.ChatWindow(); window.ConversationID != "c2" {
+		t.Fatalf("chat window must keep c2, got %+v", window)
+	}
+	s.RemoveConversation("")
+	if len(s.Snapshot().Conversations) != 1 {
+		t.Fatalf("empty id must be ignored")
+	}
+}

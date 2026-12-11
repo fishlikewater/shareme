@@ -92,8 +92,15 @@ func TestChatPanelShowsBubblesAndMeta(t *testing.T) {
 		t.Fatalf("bubble bodies missing, texts=%q", tester.Texts())
 	}
 	// 会话 label 出现在两处：会话行与聊天头部；头部缺失时计数降为 1。
-	if got := countNodesContaining(tester, "项目 A"); got != 2 {
-		t.Fatalf("conversation label must show in session row and chat header, got %d nodes, texts=%q", got, tester.Texts())
+	// 行「···」按钮的 a11y 名「项目 A 操作」也含该子串，故按精确文本计数。
+	labelNodes := 0
+	for _, text := range tester.Texts() {
+		if text == "项目 A" {
+			labelNodes++
+		}
+	}
+	if labelNodes != 2 {
+		t.Fatalf("conversation label must show in session row and chat header, got %d nodes, texts=%q", labelNodes, tester.Texts())
 	}
 	if !hasExactText(tester, outgoingMeta) {
 		t.Fatalf("outgoing meta %q missing, texts=%q", outgoingMeta, tester.Texts())

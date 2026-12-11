@@ -219,7 +219,7 @@ func peerRenameDialog(st *store.Store) {
 				ui.Text("留空保存会恢复显示设备原名。").Style(s.FontSize(10), s.TextColor(mutedColor))
 				ui.Text(func() string {
 					return peerRenameError.Get()
-				}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+				}).Style(s.FontSize(10), s.TextColor(errorColor))
 				ui.Row().
 					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
 					Children(func() {
@@ -274,7 +274,7 @@ func deletePeerDialog(st *store.Store) {
 						ui.ButtonBase().
 							AccessDisabled(func() bool { return deletePeerBusy.Get() }).
 							OnClick(func() { confirmDeletePeer() }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(s.RGB(180, 35, 24))).
+							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(errorColor)).
 							Children(func() {
 								ui.Text(func() string {
 									if deletePeerBusy.Get() {

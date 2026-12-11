@@ -14,12 +14,6 @@ var mainLabels = map[WorkbenchView]string{
 	ViewSettings: "设置工作区",
 }
 
-var (
-	bgColor        = s.RGB(245, 245, 245)
-	textColor      = s.RGB(31, 35, 41)
-	secondaryColor = s.RGB(78, 85, 97)
-)
-
 // View 绘制工作台壳：64px 导航栏 + 可折叠侧栏槽 + 主区占位。
 // 面板内容由 3.2–3.5 任务填充；折叠状态由 shell 在建模前经
 // SetSidebarCollapsed 恢复。
@@ -88,6 +82,8 @@ func mainPane() {
 			})
 			peerRenameDialog(st)
 			deletePeerDialog(st)
+			deleteConversationDialog(st)
+			renameDialog(st)
 			applyInstallDialog()
 		})
 }

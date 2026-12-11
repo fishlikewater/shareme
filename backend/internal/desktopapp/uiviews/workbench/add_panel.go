@@ -77,7 +77,7 @@ func addPanel() {
 					}).Style(s.FontSize(10), s.TextColor(tealColor))
 					ui.Text(func() string {
 						return addError.Get()
-					}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+					}).Style(s.FontSize(10), s.TextColor(errorColor))
 					ui.Text("广播无法覆盖时，可直接输入对方的 IP 和端口。").
 						Style(s.FontSize(10), s.TextColor(mutedColor))
 				})

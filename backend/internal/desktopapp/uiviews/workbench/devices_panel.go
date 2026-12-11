@@ -124,7 +124,7 @@ func devicesPanel() {
 			ui.Text(func() string {
 				st.Version().Get()
 				return st.SyncError()
-			}).Style(s.FontSize(11), s.TextColor(s.RGB(180, 35, 24)))
+			}).Style(s.FontSize(11), s.TextColor(errorColor))
 			ui.ScrollView().
 				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {

@@ -11,10 +11,11 @@ import (
 )
 
 var (
-	renameOpen  = ui.NewSignal(false)
-	renameDraft = ui.NewSignal("")
-	renameBusy  = ui.NewSignal(false)
-	renameError = ui.NewSignal("")
+	renameOpen     = ui.NewSignal(false)
+	renameTargetID = ui.NewSignal("")
+	renameDraft    = ui.NewSignal("")
+	renameBusy     = ui.NewSignal(false)
+	renameError    = ui.NewSignal("")
 )
 
 // conversationSnapshot 返回会话快照，未找到为零值。
@@ -36,12 +37,18 @@ func conversationOwnerLabel(st *store.Store, conversationID string) string {
 	return "未知设备"
 }
 
-// openRenameDialog 用当前会话名预填重命名对话框（对齐 v3 RenameConversationDialog）。
+// openRenameDialog 从聊天头部发起：目标为当前聊天窗口会话。
 func openRenameDialog(st *store.Store) {
-	conversationID := st.ChatWindow().ConversationID
+	openRenameDialogForID(st, st.ChatWindow().ConversationID)
+}
+
+// openRenameDialogForID 用目标会话名预填重命名对话框（对齐 v3
+// RenameConversationDialog）：会话行菜单可重命名任意会话，不依赖当前窗口。
+func openRenameDialogForID(st *store.Store, conversationID string) {
 	if conversationID == "" {
 		return
 	}
+	renameTargetID.Set(conversationID)
 	renameDraft.Set(conversationSnapshot(st, conversationID).Name)
 	renameError.Set("")
 	renameBusy.Set(false)
@@ -62,7 +69,7 @@ func submitRename(st *store.Store) {
 	if renameBusy.Get() {
 		return
 	}
-	conversationID := st.ChatWindow().ConversationID
+	conversationID := renameTargetID.Get()
 	if conversationID == "" || viewHooks.OnRenameConversation == nil {
 		return
 	}
@@ -71,12 +78,11 @@ func submitRename(st *store.Store) {
 	viewHooks.OnRenameConversation(conversationID, clampRenameName(renameDraft.Get()))
 }
 
-// NotifyRenameResult 应用重命名结果：仅在发起会话仍为当前窗口时生效，
+// NotifyRenameResult 应用重命名结果：仅在仍以该会话为目标时生效，
 // 成功回写会话快照并关闭对话框，失败保留对话框并显示错误行。
 func NotifyRenameResult(conversationID string, updated appruntime.ConversationSnapshot, err error) {
 	renameBusy.Set(false)
-	st := store.Default()
-	if st.ChatWindow().ConversationID != conversationID {
+	if renameTargetID.Get() != conversationID {
 		return
 	}
 	if err != nil {
@@ -84,7 +90,7 @@ func NotifyRenameResult(conversationID string, updated appruntime.ConversationSn
 		return
 	}
 	if updated.ConversationID != "" {
-		st.UpsertConversation(updated)
+		store.Default().UpsertConversation(updated)
 	}
 	renameOpen.Set(false)
 }
@@ -97,7 +103,7 @@ func renameDialog(st *store.Store) {
 			Children(func() {
 				ui.Text("重命名会话").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
 				ui.Text(func() string {
-					return "所属设备：" + conversationOwnerLabel(st, st.ChatWindow().ConversationID)
+					return "所属设备：" + conversationOwnerLabel(st, renameTargetID.Get())
 				}).Style(s.FontSize(11), s.TextColor(mutedColor))
 				ui.TextInput(renameDraft).
 					Placeholder("输入会话名称").
@@ -108,7 +114,7 @@ func renameDialog(st *store.Store) {
 				ui.Text("留空保存会恢复显示设备名称。").Style(s.FontSize(10), s.TextColor(mutedColor))
 				ui.Text(func() string {
 					return renameError.Get()
-				}).Style(s.FontSize(10), s.TextColor(s.RGB(180, 35, 24)))
+				}).Style(s.FontSize(10), s.TextColor(errorColor))
 				ui.Row().
 					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
 					Children(func() {

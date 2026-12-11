@@ -22,7 +22,14 @@ $ProjectDir = Resolve-Path "$ScriptDir/.."
 $BackendDir = "$ProjectDir/backend"
 
 function Resolve-Version {
-    $tag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
+    $tag = ""
+    try {
+        $tag = & git -C $ProjectDir describe --tags --abbrev=0 2>$null
+    } catch {
+        # 无 tag 的浅克隆下 git 会写 stderr，Stop 偏好将其转为 NativeCommandError；
+        # 捕获后继续走 ref 名兜底。
+        $tag = ""
+    }
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
         # 浅克隆的 CI checkout 可能没有本地 tag；tag 触发的构建可用 ref 名兜底。
         $tag = $env:GITHUB_REF_NAME

@@ -77,15 +77,19 @@ func closeImageViewer() {
 	imageViewerSource = nil
 }
 
-// imageViewerDialog 绘制图片查看器：原图按 640×480 内等比缩放。
+// imageViewerDialog 对齐 v3 .ms-image-viewer：全屏强遮罩、48 内边居中原图
+// （8 圆角 + strong 阴影），右上角 40×40 圆形关闭钮。
 func imageViewerDialog() {
-	ui.Dialog(imageViewerOpen, func(panel ui.Element) {
+	ui.DialogBase(imageViewerOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(overlayStrongBg))
+		panel.Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Padding(48),
+			s.Align(s.Center), s.Justify(s.Center),
+		)
 		ui.Column().
-			Style(s.Gap(8), s.Align(s.Center), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+			Style(s.Gap(10), s.Align(s.Center)).
 			Children(func() {
-				ui.Text(func() string {
-					return imageViewerName.Get()
-				}).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
 				if imageViewerSource != nil {
 					width, height := ui.ImageSize(imageViewerSource)
 					scale := float32(1)
@@ -100,15 +104,27 @@ func imageViewerDialog() {
 					}
 					if width > 0 && height > 0 {
 						ui.Image(func() ui.ImageSource { return imageViewerSource }).
-							Style(s.Width(width*scale), s.Height(height*scale))
+							Style(s.Width(width*scale), s.Height(height*scale), s.Radius(radiusControl), shadowStrongAttr())
 					}
 				}
-				ui.ButtonBase().
-					OnClick(closeImageViewer).
-					Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-					Children(func() {
-						ui.Text("关闭图片").Style(s.FontSize(10), s.TextColor(secondaryColor))
-					})
+				ui.Text(func() string {
+					return imageViewerName.Get()
+				}).Style(s.FontSize(12), s.TextColor(overlayText))
+			})
+		ui.ButtonBase().
+			Label("关闭图片").
+			OnClick(closeImageViewer).
+			Style(
+				s.Attach(s.AnchorTopRight, s.AnchorTopRight),
+				s.Top(18), s.Right(18),
+				s.Width(40), s.Height(40),
+				s.Radius(999),
+				s.Background(overlayChipBg),
+				s.Hover(s.Background(overlayChipHoverBg)),
+				s.Align(s.Center), s.Justify(s.Center),
+			).
+			Children(func() {
+				ui.Text("×").Style(s.FontSize(20), s.TextColor(overlayText))
 			})
 	})
 }

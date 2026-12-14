@@ -62,6 +62,9 @@ func navRail() {
 			s.Gap(10),
 			s.Align(s.Center),
 			s.Background(railBg),
+			// 对齐 v3 .ms-nav-rail 的右侧分隔线。
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Right: 1}),
 		).
 		Children(func() {
 			ui.Column().
@@ -107,6 +110,7 @@ func navRail() {
 
 func navButton(st *store.Store, item navItem) {
 	ui.ButtonBase().
+		Label(item.label+"入口").
 		Style(
 			s.Width(52),
 			s.PaddingY(8),
@@ -119,11 +123,18 @@ func navButton(st *store.Store, item navItem) {
 				bg, _ := navButtonColors(activeView.Get() == item.view)
 				return bg
 			}),
+			rowHoverAttr(),
 		).
 		OnClick(func() { SetActiveView(item.view) }).
 		Children(func() {
 			ui.Text(item.label).Style(
 				s.FontSize(11),
+				s.FontWeight(func() s.Weight {
+					if activeView.Get() == item.view {
+						return s.Semibold
+					}
+					return s.Medium
+				}),
 				s.TextColor(func() s.Color {
 					_, text := navButtonColors(activeView.Get() == item.view)
 					return text
@@ -135,11 +146,19 @@ func navButton(st *store.Store, item navItem) {
 		})
 }
 
+// unreadBadge 对齐 v3：18 高胶囊绝对定位在按钮右上，不占用标签流。
 func unreadBadge(st *store.Store) {
 	ui.Box().
 		Style(
-			s.Radius(7),
-			s.PaddingX(4),
+			s.Attach(s.AnchorTopRight, s.AnchorTopRight),
+			s.Top(2),
+			s.Right(4),
+			s.MinWidth(18),
+			s.Height(18),
+			s.Radius(999),
+			s.PaddingX(5),
+			s.Align(s.Center),
+			s.Justify(s.Center),
 			s.Background(func() s.Color {
 				if conversationUnreadTotal(st) == 0 {
 					return s.RGBA(0, 0, 0, 0)
@@ -154,17 +173,18 @@ func unreadBadge(st *store.Store) {
 					return ""
 				}
 				return formatCount(total)
-			}).Style(s.FontSize(8), s.FontWeight(s.Bold), s.TextColor(onAccent))
+			}).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(onAccent))
 		})
 }
 
 func collapseButton() {
 	ui.ButtonBase().
 		Style(
-			s.Width(52),
-			s.Padding(8),
-			s.Radius(10),
-			s.Background(railBg),
+			s.Width(40),
+			s.Height(28),
+			s.Radius(radiusControl),
+			s.Background(s.RGBA(0, 0, 0, 0)),
+			rowHoverAttr(),
 		).
 		OnClick(toggleSidebar).
 		Children(func() {
@@ -177,26 +197,31 @@ func collapseButton() {
 		})
 }
 
+// statusDot 对齐 v3：10×10 圆点绝对定位左下，颜色随健康状态。
 func statusDot(st *store.Store) {
-	ui.Text("•").
+	ui.Box().
+		Label("服务状态").
 		Style(
 			s.Attach(s.AnchorBottomLeft, s.AnchorBottomLeft),
 			s.Bottom(12),
 			s.Left(27),
-			s.FontSize(10),
-			s.TextColor(func() s.Color {
+			s.Width(10),
+			s.Height(10),
+			s.Radius(5),
+			s.Background(func() s.Color {
 				st.Version().Get()
 				return statusDotColor(st.Snapshot())
 			}),
 		)
 }
 
-// navButtonColors 入口按钮激活/未激活态的背景与文字色。
+// navButtonColors 入口按钮激活/未激活态的背景与文字色（v3：激活选中灰底
+// + 正文色，未激活透明底 + 次要文字色，悬停由 rowHoverAttr 提供）。
 func navButtonColors(active bool) (bg, text s.Color) {
 	if active {
-		return navActiveBg, tealColor
+		return navActiveBg, textColor
 	}
-	return railBg, mutedColor
+	return s.RGBA(0, 0, 0, 0), secondaryColor
 }
 
 // statusDotColor 服务状态点颜色：Health.status → tone → 颜色。

@@ -656,3 +656,92 @@ func TestUpdateOpenReleaseHook(t *testing.T) {
 		t.Fatalf("open release hook = %d, want 1", opened)
 	}
 }
+
+// v3 设置卡片与表单：卡 560 宽、1px 边框、输入框 36 高。删掉 cardAttrs/
+// inputAttrs 会让边框像素与高度断言失败。
+func TestSettingsCardsAndInputsV3Style(t *testing.T) {
+	tester := setupSettingsView(t, chatSnapshot())
+	loadDefaultSettings(t, tester)
+
+	card, ok := tester.Find("常规设置卡片")
+	if !ok {
+		t.Fatalf("settings card missing, texts=%q", tester.Texts())
+	}
+	if card.W < 559 || card.W > 561 {
+		t.Fatalf("settings card width = %v, want 560", card.W)
+	}
+	near := func(got int, want uint8, tol int) bool {
+		diff := got - int(want)
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= tol
+	}
+	// 卡片左缘是 1px borderColor(229,230,232)，无边框时取到 245 页面底。
+	r, g, b, _ := tester.Image().At(int(card.X), int(card.Y+card.H/2)).RGBA()
+	if !near(int(r>>8), 229, 4) || !near(int(g>>8), 230, 4) || !near(int(b>>8), 232, 4) {
+		t.Fatalf("settings card border = %d,%d,%d, want borderColor", r>>8, g>>8, b>>8)
+	}
+
+	var found bool
+	for _, an := range tester.AccessAll() {
+		if an.Role == ui.RoleTextField && an.Name == "设备名称" {
+			found = true
+			if an.Bounds.H < 35 || an.Bounds.H > 37 {
+				t.Fatalf("settings input height = %v, want 36", an.Bounds.H)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("settings name input not found in access tree")
+	}
+}
+
+// v3 安装确认框：420/22/14 面板 + 34 高按钮。旧规格（16 内边、24 高按钮）
+// 会让宽度与高度断言失败。
+func TestApplyInstallDialogV3Spec(t *testing.T) {
+	tester := setupSettingsView(t, chatSnapshot())
+	loadDefaultSettings(t, tester)
+
+	NotifyUpdateStatus(updater.Status{Phase: "ready", LatestVersion: "0.3.0", CurrentVersion: "1.0.0"})
+	openApplyConfirm()
+	tester.Frame()
+
+	panel, ok := tester.Find("安装更新确认框")
+	if !ok {
+		t.Fatalf("install dialog missing, texts=%q", tester.Texts())
+	}
+	// 22 内边 + 12 间距 + 34 按钮的 v3 面板高约 145；旧规格（16 内边、
+	// 24 按钮、较窄间距）约 130。
+	if panel.W < 419 || panel.W > 421 || panel.H < 141 {
+		t.Fatalf("install dialog bounds = %v x %v, want 420 wide and v3 height", panel.W, panel.H)
+	}
+	for _, label := range []string{"取消", "退出并安装"} {
+		button, ok := tester.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("install dialog button %q missing", label)
+		}
+		if button.Bounds.H < 33 {
+			t.Fatalf("install dialog button %q height = %v, want 34", label, button.Bounds.H)
+		}
+	}
+}
+
+// 对话框必须是单一 420 宽面板：面板左侧 10px 处应是遮罩暗色（引擎默认
+// dim），若仍存在引擎外层 chrome（~458 宽白底）则取到接近纯白。
+func TestDialogHasNoOuterChrome(t *testing.T) {
+	tester := setupSettingsView(t, chatSnapshot())
+	loadDefaultSettings(t, tester)
+	NotifyUpdateStatus(updater.Status{Phase: "ready", LatestVersion: "0.3.0", CurrentVersion: "1.0.0"})
+	openApplyConfirm()
+	tester.Frame()
+
+	panel, ok := tester.Find("安装更新确认框")
+	if !ok {
+		t.Fatalf("install dialog missing, texts=%q", tester.Texts())
+	}
+	r, _, _, _ := tester.Image().At(int(panel.X)-10, int(panel.Y+panel.H/2)).RGBA()
+	if r>>8 > 200 {
+		t.Fatalf("dialog outer chrome present: pixel at panel.X-10 r=%d, want backdrop dim", r>>8)
+	}
+}

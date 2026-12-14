@@ -95,61 +95,9 @@ func NotifySendResult(conversationID string, ok bool, errMsg string) {
 func chatPanel() {
 	st := store.Default()
 	ui.Column().
-		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor), s.Padding(16), s.Gap(8)).
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor)).
 		Children(func() {
-			ui.Row().
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
-				Children(func() {
-					ui.Text("●").
-						Style(s.FontSize(9), s.TextColor(func() s.Color {
-							st.Version().Get()
-							return selectedSessionStatusColor(st.Snapshot())
-						}))
-					ui.Text(func() string {
-						st.Version().Get()
-						return selectedSessionLabel(st.Snapshot())
-					}).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(textColor))
-					peerBadge(func() bool {
-						st.Version().Get()
-						trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
-						return ok && trusted
-					}, "已信任", navActiveBg, tealColor)
-					peerBadge(func() bool {
-						st.Version().Get()
-						trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
-						return ok && !trusted
-					}, "未信任", errorSoftBg, errorColor)
-					peerBadge(func() bool {
-						st.Version().Get()
-						_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
-						return ok && reachable
-					}, "可连接", navActiveBg, secondaryColor)
-					peerBadge(func() bool {
-						st.Version().Get()
-						_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
-						return ok && !reachable
-					}, "连接受限", errorSoftBg, errorColor)
-					ui.Box().Style(s.Grow(1))
-					chatIconButton(func() string {
-						if searchOpen.Get() {
-							return "关闭搜索"
-						}
-						return "搜索"
-					}, searchOpen, func() { SetSearchOpen(!searchOpen.Get()) }, drawSearchIcon)
-					ui.Show(func() bool {
-						st.Version().Get()
-						window := st.ChatWindow()
-						return window.ConversationID != "" &&
-							len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)) > 0
-					}, func() {
-						chatIconButton(func() string {
-							if selectionMode.Get() {
-								return "退出批量管理"
-							}
-							return "批量管理"
-						}, selectionMode, toggleSelectionMode, drawBatchIcon)
-					})
-				})
+			chatHeader(st)
 			ui.Show(searchOpen, chatSearchPanel)
 			ui.Text(func() string {
 				st.Version().Get()
@@ -178,8 +126,9 @@ func chatPanel() {
 				}
 				return message.MessageID
 			}, func(message ChatMessage, _ ui.ListRow) { chatRow(message) }).
-				FollowEnd().
-				Style(s.Grow(1), s.Width(s.Fill))
+				FollowEnd()
+			listEl.Style(s.Grow(1), s.Width(s.Fill), s.PaddingX(20), s.PaddingY(16))
+			listEl.ScrollbarStyle(workbenchScrollbarStyle())
 			chatListEl = listEl
 			ui.Show(func() bool {
 				st.Version().Get()
@@ -192,23 +141,135 @@ func chatPanel() {
 				window := st.ChatWindow()
 				return !window.Loading && window.Error == "" && len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)) == 0
 			}, func() {
-				ui.Text("还没有消息，先发一条试试看。").
-					Style(s.FontSize(11), s.TextColor(mutedColor), s.Padding(8))
+				ui.Box().
+					Style(s.PaddingX(20), s.PaddingY(8)).
+					Children(func() {
+						emptyCard(func() string { return "还没有消息，先发一条试试看。" })
+					})
 			})
 			ui.Show(func() bool { return selectionMode.Get() }, func() {
 				selectionToolbar(st)
 			})
 			ui.Text(func() string {
 				return composerError.Get()
-			}).Style(s.FontSize(10), s.TextColor(errorColor))
-			ui.Text(func() string {
-				return chatCommandError.Get()
-			}).Style(s.FontSize(10), s.TextColor(errorColor))
+			}).Style(s.FontSize(11), s.TextColor(errorColor), s.PaddingX(20))
 			chatComposer()
 		})
 	installChatNavWatches(st)
 	deleteSelectedConfirm()
 	imageViewerDialog()
+}
+
+// chatHeader 对齐 v3 .ms-chat-header：surface 底、底边框、38px 软底头像、
+// 17px 标题与 12px 副文案，右侧图标动作。
+func chatHeader(st *store.Store) {
+	ui.Row().
+		Style(
+			s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
+			s.PaddingX(20), s.PaddingY(14),
+			s.Background(fileCardBg),
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Bottom: 1}),
+		).
+		Children(func() {
+			ui.Box().
+				Label("会话头像").
+				Style(
+					s.Width(38), s.Height(38), s.Radius(radiusRow),
+					s.Background(avatarSoftBg),
+					s.Align(s.Center), s.Justify(s.Center),
+				).
+				Children(func() {
+					ui.Text(func() string {
+						st.Version().Get()
+						return buildShortName(selectedSessionLabel(st.Snapshot()))
+					}).Style(
+						s.Width(38), s.MaxLines(1), s.TextAlign(s.Center),
+						s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tealStrong),
+					)
+					ui.Box().
+						Style(
+							s.Attach(s.AnchorBottomRight, s.AnchorBottomRight),
+							s.Right(-2), s.Bottom(-2),
+							s.Width(8), s.Height(8), s.Radius(4),
+							s.BorderWidth(2), s.BorderColor(fileCardBg),
+							s.Background(func() s.Color {
+								st.Version().Get()
+								return selectedSessionStatusColor(st.Snapshot())
+							}),
+						)
+				})
+			ui.Column().
+				Style(s.Grow(1), s.Gap(2)).
+				Children(func() {
+					ui.Row().
+						Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+						Children(func() {
+							ui.Text(func() string {
+								st.Version().Get()
+								return selectedSessionLabel(st.Snapshot())
+							}).Style(s.FontSize(17), s.TextColor(textColor), s.MaxLines(1))
+							peerBadge(func() bool {
+								st.Version().Get()
+								trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+								return ok && trusted
+							}, "已信任", badgeOK)
+							peerBadge(func() bool {
+								st.Version().Get()
+								trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+								return ok && !trusted
+							}, "未信任", badgeWarn)
+							peerBadge(func() bool {
+								st.Version().Get()
+								_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+								return ok && reachable
+							}, "可连接", badgeNeutral)
+							peerBadge(func() bool {
+								st.Version().Get()
+								_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+								return ok && !reachable
+							}, "连接受限", badgeWarn)
+						})
+					ui.Text(func() string {
+						st.Version().Get()
+						return selectedPeerSubtitle(st.Snapshot())
+					}).Style(s.FontSize(12), s.TextColor(mutedColor), s.MaxLines(1))
+				})
+			ui.Row().
+				Style(s.Gap(10), s.Align(s.Center)).
+				Children(func() {
+					chatIconButton(func() string {
+						if searchOpen.Get() {
+							return "关闭搜索"
+						}
+						return "搜索"
+					}, searchOpen, func() { SetSearchOpen(!searchOpen.Get()) }, drawSearchIcon)
+					ui.Show(func() bool {
+						st.Version().Get()
+						window := st.ChatWindow()
+						return window.ConversationID != "" &&
+							len(BuildChatMessages(st.Snapshot(), window.ConversationID, window.OlderMessages)) > 0
+					}, func() {
+						chatIconButton(func() string {
+							if selectionMode.Get() {
+								return "退出批量管理"
+							}
+							return "批量管理"
+						}, selectionMode, toggleSelectionMode, drawBatchIcon)
+					})
+				})
+		})
+}
+
+// selectedPeerSubtitle 头部副文案：对端设备名（无会话时留空）。
+func selectedPeerSubtitle(sn appruntime.BootstrapSnapshot) string {
+	id := selectedConversationID.Get()
+	for _, conv := range sn.Conversations {
+		if conv.ConversationID == id {
+			return conv.PeerDeviceName
+		}
+	}
+	return ""
 }
 
 // unreadDividerKind 是列表中的未读分隔线伪行；不参与消息模型。
@@ -475,12 +536,18 @@ func NotifyFileSendResult(conversationID string, ok bool) {
 
 func chatComposer() {
 	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(6)).
+		Style(
+			s.Width(s.Fill), s.Gap(8),
+			s.PaddingX(16), s.PaddingY(10),
+			s.Background(fileCardBg),
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Top: 1}),
+		).
 		Children(func() {
 			ui.Show(func() bool { return pendingLocalFile.Get().LocalFileID != "" }, pendingFileCard)
 			ui.Show(func() bool { return attachMenuOpen.Get() }, attachMenu)
 			ui.Row().
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+				Style(s.Width(s.Fill), s.Align(s.End), s.Gap(8)).
 				OnFileDrop(handleComposerFileDrop).
 				Children(func() {
 					attachToggle()
@@ -488,40 +555,46 @@ func chatComposer() {
 						Placeholder("输入消息，Enter 发送").
 						OnSubmit(submitChat).
 						ReadOnly(composerSending).
-						Style(s.Grow(1))
+						Style(
+							s.Grow(1), s.Height(inputHeight), s.Radius(radiusRow),
+							s.FontSize(14),
+							s.BorderWidth(1), s.BorderColor(borderStrong),
+							s.Background(bgColor),
+							s.Hover(s.BorderColor(tealColor)),
+							focusRingAttr(),
+						)
 					ui.ButtonBase().
 						AccessDisabled(composerSending).
-						Style(
-							s.PaddingX(14), s.PaddingY(8), s.Radius(8),
-							s.Background(func() s.Color {
-								if composerSending.Get() {
-									return sendButtonBusyBg
-								}
-								return tealColor
-							}),
-						).
+						Style(append(controlButtonAttrs(tonePrimary), s.MinHeight(inputHeight), s.PaddingX(18))...).
 						OnClick(submitChat).
 						Children(func() {
-							ui.Text("发送").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(onAccent))
+							ui.Text(func() string {
+								if composerSending.Get() {
+									return "发送中…"
+								}
+								return "发送"
+							}).Style(buttonLabelAttrs(tonePrimary)...)
 						})
 				})
 		})
 }
 
-// attachToggle 绘制「+」发送方式入口，a11y 名对齐 v3 更多发送方式。
+// attachToggle 绘制「+」发送方式入口，a11y 名对齐 v3 更多发送方式；
+// 36×36 圆形、strong 边框、悬停底色（v3 .ms-chat-composer__attach）。
 func attachToggle() {
 	ui.ButtonBase().
 		Label("更多发送方式").
 		AccessDisabled(fileSendBusy).
 		Style(
-			s.Width(30), s.Height(30), s.Radius(8),
-			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+			s.Width(inputHeight), s.Height(inputHeight), s.Radius(999),
+			s.BorderWidth(1), s.BorderColor(borderStrong),
 			s.Background(func() s.Color {
 				if attachMenuOpen.Get() {
 					return navActiveBg
 				}
 				return s.RGBA(0, 0, 0, 0)
 			}),
+			rowHoverAttr(),
 			s.Align(s.Center), s.Justify(s.Center),
 		).
 		// 文件选择/发送期间入口不可用：AccessDisabled 仅是 a11y 语义，
@@ -540,10 +613,12 @@ func attachToggle() {
 // attachMenu 对齐 v3 附件菜单：选择文件（普通）与极速发送大文件。
 func attachMenu() {
 	ui.Column().
+		Label("附件菜单").
 		Style(
-			s.Width(s.Fill), s.Gap(2), s.Padding(6), s.Radius(10),
+			s.Width(180), s.Gap(2), s.Padding(6), s.Radius(radiusRow),
 			s.Background(fileCardBg),
-			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+			s.BorderWidth(1), s.BorderColor(borderColor),
+			shadowRaisedAttr(),
 		).
 		Children(func() {
 			attachMenuItem("选择文件", pickFileToSend)
@@ -554,17 +629,17 @@ func attachMenu() {
 func attachMenuItem(label string, action func()) {
 	ui.ButtonBase().
 		AccessDisabled(fileSendBusy).
-		Style(s.Width(s.Fill), s.PaddingX(10), s.PaddingY(6), s.Radius(6)).
+		Style(s.Width(s.Fill), s.PaddingX(12), s.PaddingY(9), s.Radius(6), rowHoverAttr()).
 		OnClick(action).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(11), s.TextColor(textColor))
+			ui.Text(label).Style(s.FontSize(13), s.TextColor(textColor))
 		})
 }
 
 // pendingFileCard 对齐 v3 待发送附件条：文件名、大小、极速条件与发送/取消。
 func pendingFileCard() {
 	file := pendingLocalFile.Get()
-	eligibility, eligibilityColor := "不满足极速条件", statusWarn
+	eligibility, eligibilityColor := "不满足极速条件", warnText
 	if file.AcceleratedEligible {
 		eligibility, eligibilityColor = "满足极速条件", statusOK
 	}
@@ -578,21 +653,23 @@ func pendingFileCard() {
 	ui.Row().
 		Style(
 			s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
-			s.PaddingX(10), s.PaddingY(8), s.Radius(10),
+			s.PaddingX(14), s.PaddingY(10), s.Radius(radiusRow),
 			s.Background(fileCardBg),
+			s.BorderWidth(1), s.BorderColor(borderColor),
+			shadowSoftAttr(),
 		).
 		Children(func() {
 			ui.Column().
 				Style(s.Grow(1), s.Gap(2)).
 				Children(func() {
-					ui.Text("已选本地文件").Style(s.FontSize(9), s.TextColor(mutedColor))
+					ui.Text("已选本地文件").Style(s.FontSize(11), s.TextColor(mutedColor))
 					ui.Text(file.DisplayName).
-						Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(textColor))
 					ui.Row().
 						Style(s.Gap(8), s.Align(s.Center)).
 						Children(func() {
-							ui.Text(eligibility).Style(s.FontSize(9), s.TextColor(eligibilityColor))
-							ui.Text(formatFileSize(file.Size)).Style(s.FontSize(9), s.TextColor(mutedColor))
+							ui.Text(eligibility).Style(s.FontSize(11), s.TextColor(eligibilityColor))
+							ui.Text(formatFileSize(file.Size)).Style(s.FontSize(11), s.TextColor(mutedColor))
 						})
 				})
 			ui.Row().
@@ -600,18 +677,18 @@ func pendingFileCard() {
 				Children(func() {
 					ui.ButtonBase().
 						AccessDisabled(fileSendBusy).
-						Style(s.PaddingX(10), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
+						Style(controlButtonAttrs(tonePrimary)...).
 						OnClick(sendPendingFile).
 						Children(func() {
-							ui.Text(sendLabel).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(onAccent))
+							ui.Text(sendLabel).Style(buttonLabelAttrs(tonePrimary)...)
 						})
 					ui.ButtonBase().
 						Label("取消已选文件").
 						AccessDisabled(fileSendBusy).
-						Style(s.PaddingX(10), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
+						Style(controlButtonAttrs(toneSecondary)...).
 						OnClick(clearPendingFile).
 						Children(func() {
-							ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
+							ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
 						})
 				})
 		})
@@ -679,12 +756,12 @@ func selectedPeerBadgeInfo(sn appruntime.BootstrapSnapshot) (trusted, reachable,
 
 // peerBadge 绘制头部对端状态徽标（已信任/未信任、可连接/连接受限），
 // 显隐由独立条件驱动，避免同一 Show 内换文案导致状态变化不刷新。
-func peerBadge(visible func() bool, text string, bg, fg s.Color) {
+func peerBadge(visible func() bool, text string, tone badgeTone) {
 	ui.Show(visible, func() {
 		ui.Box().
-			Style(s.PaddingX(6), s.PaddingY(2), s.Radius(7), s.Background(bg)).
+			Style(badgeAttrs(tone)...).
 			Children(func() {
-				ui.Text(text).Style(s.FontSize(9), s.TextColor(fg))
+				ui.Text(text).Style(s.FontSize(11), s.TextColor(badgeLabelColor(tone)))
 			})
 	})
 }
@@ -696,14 +773,14 @@ func chatIconButton(label func() string, active *ui.Signal[bool], action func(),
 		Label(label).
 		Style(
 			s.Width(30), s.Height(30), s.Radius(8),
-			s.BorderWidth(1), s.BorderColor(progressTrackBg),
+			s.BorderWidth(1), s.BorderColor(borderColor),
 			s.Background(func() s.Color {
 				if active.Get() {
 					return navActiveBg
 				}
 				return s.RGBA(0, 0, 0, 0)
 			}),
-			s.Hover(s.Background(navActiveBg)),
+			s.Hover(s.Background(hoverBg)),
 			s.Align(s.Center), s.Justify(s.Center),
 		).
 		OnClick(action).
@@ -973,7 +1050,7 @@ func chatMessageLabelText(message ChatMessage) string {
 func chatBubbleRow(message ChatMessage) {
 	outgoing := message.Direction == "outgoing"
 	ui.Row().
-		Style(s.Width(s.Fill), s.Padding(4),
+		Style(s.Width(s.Fill), s.PaddingY(5), s.PaddingX(4),
 			s.Justify(func() s.Alignment {
 				if outgoing {
 					return s.End
@@ -986,10 +1063,25 @@ func chatBubbleRow(message ChatMessage) {
 				chatSelectToggle(message)
 			})
 			ui.Column().
-				Style(s.Gap(2),
-					s.PaddingX(10), s.PaddingY(6), s.Radius(10),
-					s.BorderWidth(highlightBorderWidth(message.Highlighted)),
-					s.BorderColor(highlightBorderColor(outgoing)),
+				Label("消息气泡 "+message.MessageID).
+				Style(s.Gap(4), s.MaxWidth(s.Percent(68)),
+					s.PaddingX(13), s.PaddingY(9), s.Radius(radiusBubble),
+					s.BorderWidth(1),
+					s.BorderColor(func() s.Color {
+						if message.Highlighted {
+							return highlightBorderColor(outgoing)
+						}
+						if outgoing {
+							return s.RGBA(0, 0, 0, 0)
+						}
+						return borderColor
+					}),
+					s.Shadow(func() s.BoxShadow {
+						if outgoing {
+							return s.BoxShadow{}
+						}
+						return s.BoxShadow{Y: 1, Blur: 2, Color: shadowSoftColor}
+					}),
 					s.Background(func() s.Color {
 						if outgoing {
 							return bubbleOutgoingBg
@@ -999,7 +1091,8 @@ func chatBubbleRow(message ChatMessage) {
 				).
 				Children(func() {
 					ui.Text(chatMessageLabel(message)).
-						Style(s.FontSize(12), s.TextColor(func() s.Color {
+						Label("消息正文 "+message.MessageID).
+						Style(s.FontSize(14), s.TextColor(func() s.Color {
 							if outgoing {
 								return bubbleOutgoingText
 							}
@@ -1013,7 +1106,7 @@ func chatBubbleRow(message ChatMessage) {
 							}
 						}
 						return meta
-					}).Style(s.FontSize(9), s.TextColor(func() s.Color {
+					}).Style(s.FontSize(11), s.TextColor(func() s.Color {
 						if outgoing {
 							return bubbleOutgoingMeta
 						}

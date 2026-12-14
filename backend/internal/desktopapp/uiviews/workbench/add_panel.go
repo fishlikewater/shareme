@@ -52,36 +52,36 @@ func addPanel() {
 					}).Style(s.FontSize(11), s.TextColor(mutedColor))
 				})
 			ui.Column().
-				Style(s.Width(s.Fill), s.Gap(6), s.Padding(10), s.Radius(10), s.Background(fileCardBg)).
+				Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(8), s.Padding(12))...).
 				Children(func() {
 					ui.TextInput(addAddressDraft).
 						Placeholder("192.168.1.20:19090").
 						ReadOnly(func() bool { return addBusy.Get() }).
 						OnSubmit(func() { submitAddPeer() }).
-						Style(s.Width(s.Fill)).
+						Style(append(inputAttrs(), s.Width(s.Fill))...).
 						Label("设备地址")
 					ui.ButtonBase().
 						AccessDisabled(func() bool { return addBusy.Get() }).
 						OnClick(func() { submitAddPeer() }).
-						Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
+						Style(append(controlButtonAttrs(tonePrimary), s.Width(s.Fill))...).
 						Children(func() {
 							ui.Text(func() string {
 								if addBusy.Get() {
 									return "添加中…"
 								}
 								return "添加设备"
-							}).Style(s.FontSize(10), s.TextColor(onAccent))
+							}).Style(buttonLabelAttrs(tonePrimary)...)
 						})
 					ui.Text(func() string {
 						return addNotice.Get()
-					}).Style(s.FontSize(10), s.TextColor(tealColor))
+					}).Style(s.FontSize(11), s.TextColor(tealColor))
 					ui.Text(func() string {
 						return addError.Get()
-					}).Style(s.FontSize(10), s.TextColor(errorColor))
+					}).Style(s.FontSize(11), s.TextColor(errorColor))
 					ui.Text("广播无法覆盖时，可直接输入对方的 IP 和端口。").
-						Style(s.FontSize(10), s.TextColor(mutedColor))
+						Style(s.FontSize(11), s.TextColor(mutedColor))
 				})
-			ui.ScrollView().
+			ui.ScrollView().ScrollbarStyle(workbenchScrollbarStyle()).
 				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {
 					ui.Column().
@@ -128,13 +128,13 @@ func waitingPeerRow(item DeviceItem) {
 				Style(s.Grow(1), s.Gap(2)).
 				Children(func() {
 					ui.Text(item.DisplayName).
-						Style(s.MaxLines(1), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.MaxLines(1), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(textColor))
 					ui.Text(func() string {
 						if item.Reachable {
 							return "点击开始配对"
 						}
 						return "当前不可达"
-					}).Style(s.FontSize(10), s.TextColor(mutedColor))
+					}).Style(s.FontSize(11), s.TextColor(mutedColor))
 				})
 		})
 }

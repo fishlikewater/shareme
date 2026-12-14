@@ -42,9 +42,6 @@ func deviceWorkspace() {
 				deviceActions(st)
 				deviceSessionsCard(st)
 			})
-			ui.Text(func() string {
-				return deviceCommandError.Get()
-			}).Style(s.FontSize(11), s.TextColor(errorColor))
 		})
 }
 
@@ -57,15 +54,14 @@ func deviceBadges(st *store.Store) {
 	ui.Row().
 		Style(s.Align(s.Center), s.Gap(6)).
 		Children(func() {
-			ui.Text("已配对").
-				Style(s.PaddingX(8), s.PaddingY(3), s.Radius(8), s.FontSize(10), s.TextColor(tealColor))
+			ui.Text("已配对").Style(badgeAttrs(badgeOK)...)
 			ui.Text(func() string {
 				item, ok := selectedTrustedDevice(st)
 				if !ok {
 					return ""
 				}
 				return deviceReachableText(item.Reachable)
-			}).Style(s.PaddingX(8), s.PaddingY(3), s.Radius(8), s.FontSize(10), s.TextColor(mutedColor))
+			}).Style(badgeAttrs(badgeNeutral)...)
 		})
 }
 
@@ -75,13 +71,13 @@ func deviceActions(st *store.Store) {
 		Children(func() {
 			ui.ButtonBase().
 				OnClick(func() { openPeerRename(st) }).
-				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
+				Style(controlButtonAttrs(toneSecondary)...).
 				Children(func() {
-					ui.Text("备注").Style(s.FontSize(10), s.TextColor(secondaryColor))
+					ui.Text("备注").Style(buttonLabelAttrs(toneSecondary)...)
 				})
 			ui.ButtonBase().
 				OnClick(func() { toggleSelectedPin(st) }).
-				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
+				Style(controlButtonAttrs(toneSecondary)...).
 				Children(func() {
 					ui.Text(func() string {
 						item, ok := selectedTrustedDevice(st)
@@ -89,13 +85,13 @@ func deviceActions(st *store.Store) {
 							return "取消置顶"
 						}
 						return "置顶"
-					}).Style(s.FontSize(10), s.TextColor(secondaryColor))
+					}).Style(buttonLabelAttrs(toneSecondary)...)
 				})
 			ui.ButtonBase().
 				OnClick(func() { openDeletePeerConfirm(st) }).
-				Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(errorSoftBg)).
+				Style(controlButtonAttrs(toneDanger)...).
 				Children(func() {
-					ui.Text("解除配对").Style(s.FontSize(10), s.TextColor(errorColor))
+					ui.Text("解除配对").Style(buttonLabelAttrs(toneDanger)...)
 				})
 		})
 }
@@ -117,22 +113,22 @@ func deviceSessionsCard(st *store.Store) {
 		return item.DeviceID
 	}
 	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(8), s.Padding(14), s.Radius(12), s.Background(fileCardBg)).
+		Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 				Children(func() {
 					ui.Text("该设备的会话").
-						Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(secondaryColor))
 					ui.ButtonBase().
 						OnClick(func() {
 							if id := deviceID(); id != "" && viewHooks.OnCreateConversationForPeer != nil {
 								viewHooks.OnCreateConversationForPeer(id)
 							}
 						}).
-						Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
+						Style(controlButtonAttrs(tonePrimary)...).
 						Children(func() {
-							ui.Text("新建会话").Style(s.FontSize(10), s.TextColor(onAccent))
+							ui.Text("新建会话").Style(buttonLabelAttrs(tonePrimary)...)
 						})
 				})
 			ui.For(func() []SessionItem {
@@ -143,8 +139,7 @@ func deviceSessionsCard(st *store.Store) {
 			ui.Show(func() bool {
 				return len(deviceSessionItems(st, deviceID())) == 0
 			}, func() {
-				ui.Text("该设备还没有会话，点击“新建会话”开始。").
-					Style(s.FontSize(11), s.TextColor(mutedColor))
+				emptyCard(func() string { return "该设备还没有会话，点击“新建会话”开始。" })
 			})
 		})
 }

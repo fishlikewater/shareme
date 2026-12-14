@@ -126,11 +126,17 @@ func chatSelectToggle(message ChatMessage) {
 // selectionToolbar 是列表下方、输入区上方的批量操作行（对齐 v3 MessageSelectionToolbar）。
 func selectionToolbar(st *store.Store) {
 	ui.Row().
-		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
+		Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+			s.PaddingX(20), s.PaddingY(8),
+			s.Background(fileCardBg),
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Top: 1}),
+		).
 		Children(func() {
 			ui.Text(func() string {
 				return "已选 " + strconv.Itoa(selectionCount()) + " 条"
-			}).Style(s.FontSize(10), s.TextColor(mutedColor))
+			}).Style(s.FontSize(11), s.TextColor(mutedColor))
 			ui.ButtonBase().
 				AccessDisabled(func() bool { return selectionCount() >= chatMessageTotal(st) }).
 				OnClick(func() {
@@ -139,9 +145,9 @@ func selectionToolbar(st *store.Store) {
 					}
 					selectAllChatMessages(st)
 				}).
-				Style(s.PaddingX(10), s.PaddingY(4), s.Radius(6), s.Background(navActiveBg)).
+				Style(append(controlButtonAttrs(toneSecondary), s.MinHeight(30), s.PaddingX(10))...).
 				Children(func() {
-					ui.Text("全选").Style(s.FontSize(10), s.TextColor(secondaryColor))
+					ui.Text("全选").Style(buttonLabelAttrs(toneSecondary)...)
 				})
 			ui.ButtonBase().
 				AccessDisabled(func() bool { return selectionCount() == 0 }).
@@ -151,17 +157,17 @@ func selectionToolbar(st *store.Store) {
 					}
 					deleteConfirmOpen.Set(true)
 				}).
-				Style(s.PaddingX(10), s.PaddingY(4), s.Radius(6), s.Background(dangerBg)).
+				Style(append(controlButtonAttrs(toneDanger), s.MinHeight(30), s.PaddingX(10))...).
 				Children(func() {
 					ui.Text(func() string {
 						return "删除所选(" + strconv.Itoa(selectionCount()) + ")"
-					}).Style(s.FontSize(10), s.TextColor(onAccent))
+					}).Style(buttonLabelAttrs(toneDanger)...)
 				})
 			ui.ButtonBase().
 				OnClick(exitSelectionMode).
-				Style(s.PaddingX(10), s.PaddingY(4), s.Radius(6)).
+				Style(append(controlButtonAttrs(toneGhost), s.MinHeight(30), s.PaddingX(10))...).
 				Children(func() {
-					ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
+					ui.Text("取消").Style(buttonLabelAttrs(toneGhost)...)
 				})
 		})
 }
@@ -169,28 +175,25 @@ func selectionToolbar(st *store.Store) {
 // deleteSelectedConfirm 是批量删除确认对话框（对齐 v3 ConfirmDialog 文案）。
 func deleteSelectedConfirm() {
 	ui.Dialog(deleteConfirmOpen, func(panel ui.Element) {
-		ui.Column().
-			Style(s.Gap(10), s.Width(380), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		panel.Label("删除所选消息确认框").Style(dialogPanelAttrs()...)
+		ui.Text("删除所选消息").Style(dialogTitleAttrs()...)
+		ui.Text(func() string {
+			return "将删除选中的 " + strconv.Itoa(selectionCount()) + " 条消息，删除后无法恢复。"
+		}).Style(dialogBodyAttrs()...)
+		ui.Row().
+			Style(dialogActionsAttrs()...).
 			Children(func() {
-				ui.Text("删除所选消息").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
-				ui.Text(func() string {
-					return "将删除选中的 " + strconv.Itoa(selectionCount()) + " 条消息，删除后无法恢复。"
-				}).Style(s.FontSize(11), s.TextColor(secondaryColor))
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
+				ui.ButtonBase().
+					OnClick(func() { deleteConfirmOpen.Set(false) }).
+					Style(controlButtonAttrs(toneSecondary)...).
 					Children(func() {
-						ui.ButtonBase().
-							OnClick(func() { deleteConfirmOpen.Set(false) }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-							Children(func() {
-								ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-						ui.ButtonBase().
-							OnClick(confirmDeleteSelected).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(dangerBg)).
-							Children(func() {
-								ui.Text("确认删除").Style(s.FontSize(10), s.TextColor(onAccent))
-							})
+						ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
+					})
+				ui.ButtonBase().
+					OnClick(confirmDeleteSelected).
+					Style(controlButtonAttrs(toneDanger)...).
+					Children(func() {
+						ui.Text("确认删除").Style(buttonLabelAttrs(toneDanger)...)
 					})
 			})
 	})

@@ -179,3 +179,36 @@ func newWorkbenchTester(t *testing.T) *ui.Tester {
 	t.Cleanup(tester.Close)
 	return tester
 }
+
+// v3 .ms-image-viewer 全屏 overlay-strong（浅色 78% 深遮罩）：打开后窗口
+// 背景像素必须显著变暗，关闭后恢复。
+func TestImageViewerDimsWindow(t *testing.T) {
+	dir := t.TempDir()
+	pngPath := filepath.Join(dir, "图片红块.png")
+	writeTestPNG(t, pngPath)
+
+	st := resetWorkbench(t, imageChatSnapshot(pngPath, "图片红块.png", true))
+	SetSelectedConversationID("conv-a")
+	openChatWindow(st, "conv-a", false)
+	tester := newWorkbenchTester(t)
+
+	beforeR, _, _, _ := tester.Image().At(4, 500).RGBA()
+	openImageViewer(BuildChatMessages(st.Snapshot(), "conv-a", nil)[0])
+	tester.Frame()
+	// 遮罩带淡入过渡：推进时间到稳定态再取样。
+	tester.Advance(400 * time.Millisecond)
+	tester.Frame()
+	afterR, _, _, _ := tester.Image().At(4, 500).RGBA()
+	if afterR>>8 >= beforeR>>8-60 {
+		t.Fatalf("viewer overlay not dimming: before r=%d after r=%d", beforeR>>8, afterR>>8)
+	}
+
+	closeImageViewer()
+	tester.Frame()
+	tester.Advance(400 * time.Millisecond)
+	tester.Frame()
+	restoredR, _, _, _ := tester.Image().At(4, 500).RGBA()
+	if restoredR>>8 < beforeR>>8-20 {
+		t.Fatalf("overlay not restored after close: before r=%d restored r=%d", beforeR>>8, restoredR>>8)
+	}
+}

@@ -57,7 +57,7 @@ func sessionsPanel() {
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 				Children(func() {
 					ui.Text("会话").
-						Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(secondaryColor), s.LetterSpacing(0.24))
 					ui.Text(func() string {
 						st.Version().Get()
 						return fmt.Sprintf("共 %d 个会话", len(st.Snapshot().Conversations))
@@ -70,7 +70,7 @@ func sessionsPanel() {
 			ui.Text(func() string {
 				return sessionCommandError.Get()
 			}).Style(s.FontSize(11), s.TextColor(errorColor))
-			ui.ScrollView().
+			ui.ScrollView().ScrollbarStyle(workbenchScrollbarStyle()).
 				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {
 					ui.Column().
@@ -82,8 +82,7 @@ func sessionsPanel() {
 							ui.Show(func() bool {
 								return len(sessionItemsSource(st)()) == 0
 							}, func() {
-								ui.Text("还没有会话，选择已配对设备新建一个。").
-									Style(s.FontSize(11), s.TextColor(mutedColor), s.Padding(8))
+								emptyCard(func() string { return "还没有会话，选择已配对设备新建一个。" })
 							})
 						})
 				})
@@ -123,6 +122,7 @@ func sessionRow(item SessionItem) {
 								}
 								return s.RGBA(0, 0, 0, 0)
 							}),
+							rowHoverAttr(),
 						).
 						OnClick(func() {
 							sessionMenuOpenID.Set("")
@@ -199,19 +199,28 @@ func sessionMenuButton(label string, color s.Color, onClick func()) {
 func sessionAvatar(item SessionItem) {
 	ui.Box().
 		Style(
-			s.Width(36), s.Height(36), s.Radius(10),
-			s.Background(avatarBg),
+			s.Width(40), s.Height(40), s.Radius(radiusRow),
+			s.Background(avatarSoftBg),
 			s.Align(s.Center), s.Justify(s.Center),
 		).
 		Children(func() {
 			ui.Text(buildShortName(SessionLabel(item))).
 				Style(
-					s.Width(36),
+					s.Width(40),
 					s.MaxLines(1),
 					s.TextAlign(s.Center),
-					s.FontSize(12),
-					s.FontWeight(s.Bold),
-					s.TextColor(onAccent),
+					s.FontSize(13),
+					s.FontWeight(s.Semibold),
+					s.TextColor(tealStrong),
+				)
+			// 对齐 v3：可达状态点叠加头像右下，2px 侧栏底色描边。
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorBottomRight, s.AnchorBottomRight),
+					s.Right(-2), s.Bottom(-2),
+					s.Width(8), s.Height(8), s.Radius(4),
+					s.BorderWidth(2), s.BorderColor(railBg),
+					s.Background(serviceStatusColor(SessionStatusTone(item.Peer))),
 				)
 		})
 }
@@ -220,19 +229,14 @@ func sessionTopLine(item SessionItem) {
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).
 		Children(func() {
-			ui.Box().
-				Style(
-					s.Width(8), s.Height(8), s.Radius(4),
-					s.Background(serviceStatusColor(SessionStatusTone(item.Peer))),
-				)
 			ui.Text(SessionLabel(item)).
-				Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor), s.MaxLines(1))
+				Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(textColor), s.MaxLines(1))
 			if item.Peer != nil && item.Peer.Pinned {
-				ui.Text("置顶").Style(s.FontSize(9), s.TextColor(tealColor))
+				ui.Text("置顶").Style(append(badgeAttrs(badgeOK), s.FontSize(10))...)
 			}
 			ui.Box().Style(s.Grow(1))
 			ui.Text(sessionTimeText(item)).
-				Style(s.FontSize(9), s.TextColor(mutedColor))
+				Style(s.FontSize(11), s.TextColor(mutedColor))
 		})
 }
 
@@ -241,14 +245,18 @@ func sessionBottomLine(item SessionItem) {
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).
 		Children(func() {
 			ui.Text(SessionPreview(item)).
-				Style(s.FontSize(10), s.TextColor(mutedColor), s.MaxLines(1))
+				Style(s.FontSize(12), s.TextColor(mutedColor), s.MaxLines(1))
 			ui.Box().Style(s.Grow(1))
 			if item.UnreadCount > 0 {
 				ui.Box().
-					Style(s.Radius(7), s.PaddingX(4), s.Background(badgeBg)).
+					Style(
+						s.MinWidth(18), s.Height(18), s.Radius(999), s.PaddingX(5),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(badgeBg),
+					).
 					Children(func() {
 						ui.Text(formatCount(item.UnreadCount)).
-							Style(s.FontSize(8), s.FontWeight(s.Bold), s.TextColor(onAccent))
+							Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(onAccent))
 					})
 			}
 		})

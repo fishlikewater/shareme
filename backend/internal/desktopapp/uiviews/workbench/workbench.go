@@ -31,6 +31,9 @@ func sidebarSlot() {
 			}),
 			s.Height(s.Fill),
 			s.Background(railBg),
+			// 对齐 v3 .ms-conversation-panel 的右侧分隔线。
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Right: 1}),
 		).
 		Children(func() {
 			ui.Show(func() bool { return !collapsedNow() }, func() {
@@ -78,7 +81,32 @@ func mainPane() {
 			deleteConversationDialog(st)
 			renameDialog(st)
 			applyInstallDialog()
+			commandToast()
 		})
+}
+
+// commandErrorText 合并聊天与设备命令错误（聊天优先，其后操作覆盖前者）。
+func commandErrorText() string {
+	if msg := chatCommandError.Get(); msg != "" {
+		return msg
+	}
+	return deviceCommandError.Get()
+}
+
+// commandToast 对齐 v3 WorkbenchFrame .ms-toast：命令失败在窗口底部居中
+// 弹出的反色提示（role=alert），不拦截指针。
+func commandToast() {
+	ui.Show(func() bool { return commandErrorText() != "" }, func() {
+		ui.Box().
+			Role(ui.RoleAlert).
+			Label(func() string { return commandErrorText() }).
+			PassThrough(true).
+			Style(toastAttrs()...).
+			Children(func() {
+				ui.Text(func() string { return commandErrorText() }).
+					Style(s.FontSize(12), s.TextColor(overlayText))
+			})
+	})
 }
 
 // emptyChatPane 对齐 v3 ChatPane 空态：无选中会话时居中展示引导文案。

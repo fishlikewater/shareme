@@ -168,13 +168,14 @@ func TestServiceStatusToneAndText(t *testing.T) {
 }
 
 func TestNavButtonColors(t *testing.T) {
+	// v3：激活=选中灰底+正文色；未激活=透明底+次要文字色（悬停另有底色）。
 	bg, text := navButtonColors(true)
-	if bg != navActiveBg || text != tealColor {
-		t.Fatalf("active colors = (%v, %v), want (%v, %v)", bg, text, navActiveBg, tealColor)
+	if bg != navActiveBg || text != textColor {
+		t.Fatalf("active colors = (%v, %v), want (%v, %v)", bg, text, navActiveBg, textColor)
 	}
 	bg, text = navButtonColors(false)
-	if bg != railBg || text != mutedColor {
-		t.Fatalf("inactive colors = (%v, %v), want (%v, %v)", bg, text, railBg, mutedColor)
+	if bg != s.RGBA(0, 0, 0, 0) || text != secondaryColor {
+		t.Fatalf("inactive colors = (%v, %v), want (transparent, %v)", bg, text, secondaryColor)
 	}
 }
 
@@ -231,5 +232,55 @@ func TestCollapseButtonTogglesPreference(t *testing.T) {
 	}
 	if len(toggles) != 2 || toggles[1] {
 		t.Fatalf("toggles = %v, want [true false]", toggles)
+	}
+}
+
+// v3 导航像素快照：激活项灰底、未激活透明底、行悬停提亮。断言按取色
+// 值锁定 navButtonColors 与 rowHoverAttr 的真实渲染（删掉任一即失败）。
+func TestNavButtonActiveAndHoverSnapshots(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1280, 800)
+	defer tester.Close()
+
+	sessions, ok := tester.Find("会话入口")
+	if !ok {
+		t.Fatalf("sessions nav entry missing, texts=%q", tester.Texts())
+	}
+	devices, ok := tester.Find("设备入口")
+	if !ok {
+		t.Fatalf("devices nav entry missing, texts=%q", tester.Texts())
+	}
+	near := func(got int, want uint8, tol int) bool {
+		diff := got - int(want)
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= tol
+	}
+	sample := func(rect ui.Rect) (r, g, b int) {
+		img := tester.Image()
+		cr, cg, cb, _ := img.At(int(rect.X)+6, int(rect.Y+rect.H/2)).RGBA()
+		return int(cr >> 8), int(cg >> 8), int(cb >> 8)
+	}
+	// 激活态 = navActiveBg(233,234,234)；未激活 = 轨道底 railBg(247,247,247)。
+	r, g, b := sample(sessions)
+	if !near(r, 233, 3) || !near(g, 234, 3) || !near(b, 234, 3) {
+		t.Fatalf("active nav bg = %d,%d,%d, want navActiveBg", r, g, b)
+	}
+	activeR := r
+	r, g, b = sample(devices)
+	if !near(r, 247, 3) || !near(g, 247, 3) || !near(b, 247, 3) {
+		t.Fatalf("inactive nav bg = %d,%d,%d, want railBg", r, g, b)
+	}
+
+	// 悬停态 = hoverBg(240,241,242)，压过激活底色。
+	tester.MoveTo(ui.Point{X: sessions.X + sessions.W/2, Y: sessions.Y + sessions.H/2})
+	tester.Frame()
+	r, g, b = sample(sessions)
+	if !near(r, 240, 3) || !near(g, 241, 3) || !near(b, 242, 3) {
+		t.Fatalf("hovered nav bg = %d,%d,%d, want hoverBg", r, g, b)
+	}
+	if r <= activeR+2 {
+		t.Fatalf("hover (%d) must be lighter than active (%d)", r, activeR)
 	}
 }

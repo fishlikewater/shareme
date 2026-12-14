@@ -134,8 +134,12 @@ func TestChatPanelEmptyState(t *testing.T) {
 func TestChatPanelHeaderShowsPeerStatusDot(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	if got := countNodesContaining(tester, "●"); got != 1 {
-		t.Fatalf("chat header must show exactly one peer status dot, got %d, texts=%q", got, tester.Texts())
+	// v3 语义：状态点作为软底头像右下角标，旧「●」字形不再出现。
+	if _, ok := tester.Find("会话头像"); !ok {
+		t.Fatalf("chat header avatar missing, texts=%q", tester.Texts())
+	}
+	if got := countNodesContaining(tester, "●"); got != 0 {
+		t.Fatalf("legacy glyph dot must be replaced by avatar corner dot, got %d, texts=%q", got, tester.Texts())
 	}
 }
 
@@ -1258,4 +1262,112 @@ func TestChatFileEntryIgnoredWhileBusy(t *testing.T) {
 		t.Fatalf("busy cancel must keep pending file, got %q", pendingLocalFile.Get().LocalFileID)
 	}
 	fileSendBusy.Set(false)
+}
+
+// v3 气泡像素与字号：出站浅青底 #d9f4ec、入站白底、正文 14（气泡高
+// ≥34；改成 11 号或透明底会让断言失败）。
+func TestChatBubbleV3PixelsAndFont(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	out, ok := tester.Find("消息气泡 m1")
+	if !ok {
+		t.Fatalf("outgoing bubble missing, texts=%q", tester.Texts())
+	}
+	in, ok := tester.Find("消息气泡 m2")
+	if !ok {
+		t.Fatalf("incoming bubble missing, texts=%q", tester.Texts())
+	}
+	body, ok := tester.Find("消息正文 m1")
+	if !ok {
+		t.Fatalf("outgoing body text missing")
+	}
+	// 14 号正文行高约 19；11 号时约 15。
+	if body.H < 17 {
+		t.Fatalf("outgoing body line height = %v, want 14px font", body.H)
+	}
+	for name, bubble := range map[string]ui.Rect{"outgoing": out, "incoming": in} {
+		if bubble.H < 34 {
+			t.Fatalf("%s bubble height = %v, want 14px body", name, bubble.H)
+		}
+	}
+	near := func(got int, want uint8, tol int) bool {
+		diff := got - int(want)
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= tol
+	}
+	pixel := func(rect ui.Rect) (r, g, b int) {
+		// 气泡左缘 13px 内边内取底色，避开文字与圆角。
+		cr, cg, cb, _ := tester.Image().At(int(rect.X)+6, int(rect.Y+rect.H/2)).RGBA()
+		return int(cr >> 8), int(cg >> 8), int(cb >> 8)
+	}
+	r, g, b := pixel(out)
+	if !near(r, 217, 4) || !near(g, 244, 4) || !near(b, 236, 4) {
+		t.Fatalf("outgoing bubble bg = %d,%d,%d, want #d9f4ec", r, g, b)
+	}
+	r, g, b = pixel(in)
+	if !near(r, 255, 4) || !near(g, 255, 4) || !near(b, 255, 4) {
+		t.Fatalf("incoming bubble bg = %d,%d,%d, want white", r, g, b)
+	}
+}
+
+// v3 输入区：TextInput 36 高；键盘聚焦显示 3px focus ring（12% teal）。
+func TestChatComposerInputV3Style(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	var input ui.AccessInfo
+	for _, an := range tester.AccessAll() {
+		if an.Role == ui.RoleTextField && an.Placeholder == "输入消息，Enter 发送" {
+			input = an
+			break
+		}
+	}
+	if input.Role != ui.RoleTextField {
+		t.Fatalf("composer text field not found in access tree")
+	}
+	if input.Bounds.H < 35 || input.Bounds.H > 37 {
+		t.Fatalf("composer input height = %v, want 36", input.Bounds.H)
+	}
+
+	cx := int(input.Bounds.X + input.Bounds.W/2)
+	ringY := int(input.Bounds.Y) - 2
+	beforeR, _, _, _ := tester.Image().At(cx, ringY).RGBA()
+	if beforeR>>8 < 248 {
+		t.Fatalf("pre-focus ring pixel r=%d, want surface white", beforeR>>8)
+	}
+	if err := tester.Focus("输入消息，Enter 发送"); err != nil {
+		t.Fatalf("focus composer input: %v", err)
+	}
+	tester.Frame()
+	afterR, afterG, _, _ := tester.Image().At(cx, ringY).RGBA()
+	if afterR>>8 > 240 || afterG>>8 > 248 {
+		t.Fatalf("focus ring pixel = %d,%d, want 12%% teal ring", afterR>>8, afterG>>8)
+	}
+}
+
+// v3 附件菜单浮层：180 宽、13 号菜单项。删掉菜单宽度即失败。
+func TestChatAttachMenuV3Spec(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	if err := tester.Click("更多发送方式"); err != nil {
+		t.Fatalf("open attach menu: %v", err)
+	}
+	tester.Frame()
+	menu, ok := tester.Find("附件菜单")
+	if !ok {
+		t.Fatalf("attach menu container missing, texts=%q", tester.Texts())
+	}
+	if menu.W < 179 || menu.W > 181 {
+		t.Fatalf("attach menu width = %v, want 180", menu.W)
+	}
+	for _, label := range []string{"选择文件", "极速发送大文件"} {
+		item, ok := tester.Find(label)
+		if !ok {
+			t.Fatalf("attach menu item %q missing", label)
+		}
+		if item.H < 16 {
+			t.Fatalf("attach menu item %q height = %v, want 13px font row", label, item.H)
+		}
+	}
 }

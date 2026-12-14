@@ -202,51 +202,48 @@ func NotifyCreateConversationForPeerResult(peerDeviceID string, conv appruntime.
 
 func peerRenameDialog(st *store.Store) {
 	ui.Dialog(peerRenameOpen, func(panel ui.Element) {
-		ui.Column().
-			Style(s.Gap(8), s.Width(380), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		panel.Label("重命名设备确认框").Style(dialogPanelAttrs()...)
+		ui.Text("重命名设备").Style(dialogTitleAttrs()...)
+		ui.Text(func() string {
+			return "设备：" + deviceSnapshotName(st, peerRenameTargetID.Get())
+		}).Style(dialogBodyAttrs()...)
+		ui.TextInput(peerRenameDraft).
+			Placeholder("输入备注名").
+			MaxLength(32).
+			ReadOnly(func() bool { return peerRenameBusy.Get() }).
+			OnSubmit(func() { submitPeerRename() }).
+			Style(append(inputAttrs(), s.Width(s.Fill))...).
+			Label("设备备注")
+		ui.Text("留空保存会恢复显示设备原名。").Style(dialogHintAttrs()...)
+		ui.Text(func() string {
+			return peerRenameError.Get()
+		}).Style(dialogErrorAttrs()...)
+		ui.Row().
+			Style(dialogActionsAttrs()...).
 			Children(func() {
-				ui.Text("重命名设备").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
-				ui.Text(func() string {
-					return "设备：" + deviceSnapshotName(st, peerRenameTargetID.Get())
-				}).Style(s.FontSize(11), s.TextColor(mutedColor))
-				ui.TextInput(peerRenameDraft).
-					Placeholder("输入备注名").
-					MaxLength(32).
-					ReadOnly(func() bool { return peerRenameBusy.Get() }).
-					OnSubmit(func() { submitPeerRename() }).
-					Style(s.Width(s.Fill)).
-					Label("设备备注")
-				ui.Text("留空保存会恢复显示设备原名。").Style(s.FontSize(10), s.TextColor(mutedColor))
-				ui.Text(func() string {
-					return peerRenameError.Get()
-				}).Style(s.FontSize(10), s.TextColor(errorColor))
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return peerRenameBusy.Get() }).
+					OnClick(func() {
+						if peerRenameBusy.Get() {
+							return
+						}
+						peerRenameOpen.Set(false)
+					}).
+					Style(controlButtonAttrs(toneSecondary)...).
 					Children(func() {
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return peerRenameBusy.Get() }).
-							OnClick(func() {
-								if peerRenameBusy.Get() {
-									return
-								}
-								peerRenameOpen.Set(false)
-							}).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-							Children(func() {
-								ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return peerRenameBusy.Get() }).
-							OnClick(func() { submitPeerRename() }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
-							Children(func() {
-								ui.Text(func() string {
-									if peerRenameBusy.Get() {
-										return "保存中…"
-									}
-									return "保存"
-								}).Style(s.FontSize(10), s.TextColor(onAccent))
-							})
+						ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
+					})
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return peerRenameBusy.Get() }).
+					OnClick(func() { submitPeerRename() }).
+					Style(controlButtonAttrs(tonePrimary)...).
+					Children(func() {
+						ui.Text(func() string {
+							if peerRenameBusy.Get() {
+								return "保存中…"
+							}
+							return "保存"
+						}).Style(buttonLabelAttrs(tonePrimary)...)
 					})
 			})
 	})
@@ -254,35 +251,32 @@ func peerRenameDialog(st *store.Store) {
 
 func deletePeerDialog(st *store.Store) {
 	ui.Dialog(deletePeerConfirmOpen, func(panel ui.Element) {
-		ui.Column().
-			Style(s.Gap(8), s.Width(420), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		panel.Label("解除配对确认框").Style(dialogPanelAttrs()...)
+		ui.Text("解除配对").Style(dialogTitleAttrs()...)
+		ui.Text(func() string {
+			return fmt.Sprintf("解除后，本机将移除与「%s」的会话、消息与传输记录；对方设备上的数据不受影响。",
+				deviceSnapshotName(st, deletePeerTargetID.Get()))
+		}).Style(dialogBodyAttrs()...)
+		ui.Row().
+			Style(dialogActionsAttrs()...).
 			Children(func() {
-				ui.Text("解除配对").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
-				ui.Text(func() string {
-					return fmt.Sprintf("解除后，本机将移除与「%s」的会话、消息与传输记录；对方设备上的数据不受影响。",
-						deviceSnapshotName(st, deletePeerTargetID.Get()))
-				}).Style(s.FontSize(11), s.TextColor(secondaryColor))
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
+				ui.ButtonBase().
+					OnClick(func() { deletePeerConfirmOpen.Set(false) }).
+					Style(controlButtonAttrs(toneSecondary)...).
 					Children(func() {
-						ui.ButtonBase().
-							OnClick(func() { deletePeerConfirmOpen.Set(false) }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-							Children(func() {
-								ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return deletePeerBusy.Get() }).
-							OnClick(func() { confirmDeletePeer() }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(errorColor)).
-							Children(func() {
-								ui.Text(func() string {
-									if deletePeerBusy.Get() {
-										return "处理中…"
-									}
-									return "解除配对"
-								}).Style(s.FontSize(10), s.TextColor(onAccent))
-							})
+						ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
+					})
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return deletePeerBusy.Get() }).
+					OnClick(func() { confirmDeletePeer() }).
+					Style(controlButtonAttrs(toneDanger)...).
+					Children(func() {
+						ui.Text(func() string {
+							if deletePeerBusy.Get() {
+								return "处理中…"
+							}
+							return "解除配对"
+						}).Style(buttonLabelAttrs(toneDanger)...)
 					})
 			})
 	})

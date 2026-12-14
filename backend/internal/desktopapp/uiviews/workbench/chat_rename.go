@@ -95,43 +95,40 @@ func NotifyRenameResult(conversationID string, updated appruntime.ConversationSn
 	renameOpen.Set(false)
 }
 
-// renameDialog 绘制重命名对话框。
+// renameDialog 绘制重命名对话框（v3 规格直接套在 Dialog panel 上）。
 func renameDialog(st *store.Store) {
 	ui.Dialog(renameOpen, func(panel ui.Element) {
-		ui.Column().
-			Style(s.Gap(8), s.Width(380), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		panel.Label("重命名会话确认框").Style(dialogPanelAttrs()...)
+		ui.Text("重命名会话").Style(dialogTitleAttrs()...)
+		ui.Text(func() string {
+			return "所属设备：" + conversationOwnerLabel(st, renameTargetID.Get())
+		}).Style(dialogBodyAttrs()...)
+		ui.TextInput(renameDraft).
+			Placeholder("输入会话名称").
+			MaxLength(32).
+			ReadOnly(func() bool { return renameBusy.Get() }).
+			OnSubmit(func() { submitRename(st) }).
+			Style(append(inputAttrs(), s.Width(s.Fill))...)
+		ui.Text("留空保存会恢复显示设备名称。").Style(dialogHintAttrs()...)
+		ui.Text(func() string {
+			return renameError.Get()
+		}).Style(dialogErrorAttrs()...)
+		ui.Row().
+			Style(dialogActionsAttrs()...).
 			Children(func() {
-				ui.Text("重命名会话").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
-				ui.Text(func() string {
-					return "所属设备：" + conversationOwnerLabel(st, renameTargetID.Get())
-				}).Style(s.FontSize(11), s.TextColor(mutedColor))
-				ui.TextInput(renameDraft).
-					Placeholder("输入会话名称").
-					MaxLength(32).
-					ReadOnly(func() bool { return renameBusy.Get() }).
-					OnSubmit(func() { submitRename(st) }).
-					Style(s.Width(s.Fill))
-				ui.Text("留空保存会恢复显示设备名称。").Style(s.FontSize(10), s.TextColor(mutedColor))
-				ui.Text(func() string {
-					return renameError.Get()
-				}).Style(s.FontSize(10), s.TextColor(errorColor))
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return renameBusy.Get() }).
+					OnClick(func() { renameOpen.Set(false) }).
+					Style(controlButtonAttrs(toneSecondary)...).
 					Children(func() {
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return renameBusy.Get() }).
-							OnClick(func() { renameOpen.Set(false) }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-							Children(func() {
-								ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return renameBusy.Get() }).
-							OnClick(func() { submitRename(st) }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
-							Children(func() {
-								ui.Text("保存").Style(s.FontSize(10), s.TextColor(onAccent))
-							})
+						ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
+					})
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return renameBusy.Get() }).
+					OnClick(func() { submitRename(st) }).
+					Style(controlButtonAttrs(tonePrimary)...).
+					Children(func() {
+						ui.Text("保存").Style(buttonLabelAttrs(tonePrimary)...)
 					})
 			})
 	})

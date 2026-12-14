@@ -60,9 +60,6 @@ func pairingWorkspace() {
 			}, func() {
 				pairingCard(st)
 			})
-			ui.Text(func() string {
-				return deviceCommandError.Get()
-			}).Style(s.FontSize(11), s.TextColor(errorColor))
 		})
 }
 
@@ -199,7 +196,7 @@ func pairingCardBody(st *store.Store, model pairingCardModel) {
 		ensurePairingTicker(st, pairing.PairingID)
 	}
 	ui.Column().
-		Style(s.Width(520), s.Gap(10), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		Style(append(cardAttrs(), s.Width(520), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Text("信任建立").Style(s.FontSize(11), s.TextColor(mutedColor))
 			ui.Text("建立信任后再发送").
@@ -258,44 +255,44 @@ func pairingButtons(item DeviceItem, pairing appruntime.PairingSnapshot, hasPair
 		Style(s.Align(s.Center), s.Gap(8)).
 		Children(func() {
 			if !hasPairing && item.Reachable {
-				pairingButton("开始配对", func() bool { return pairingBusy.Get() }, tealColor, onAccent, func() {
+				pairingButton("开始配对", func() bool { return pairingBusy.Get() }, tonePrimary, func() {
 					startPairing(item.DeviceID)
 				})
 			}
 			if incomingPending && pairing.PairingID != "" {
 				pairingButton("接受配对", func() bool {
 					return pairingBusy.Get() || pairingExpiredLocally()
-				}, navActiveBg, secondaryColor, func() {
+				}, toneSecondary, func() {
 					acceptPairing(pairing.PairingID)
 				})
 			}
 			if canConfirm && pairing.PairingID != "" {
 				pairingButton("确认配对", func() bool {
 					return pairingBusy.Get() || pairingExpiredLocally()
-				}, tealColor, onAccent, func() {
+				}, tonePrimary, func() {
 					confirmPairing(pairing.PairingID)
 				})
 			}
 			if pairing.PairingID != "" && pending {
-				pairingButton("拒绝", func() bool { return pairingBusy.Get() }, navActiveBg, errorColor, func() {
+				pairingButton("拒绝", func() bool { return pairingBusy.Get() }, toneDanger, func() {
 					rejectPairing(pairing.PairingID)
 				})
 			}
 			if (status == "expired" || status == "rejected") && item.Reachable {
-				pairingButton("重新发起配对", func() bool { return pairingBusy.Get() }, tealColor, onAccent, func() {
+				pairingButton("重新发起配对", func() bool { return pairingBusy.Get() }, tonePrimary, func() {
 					startPairing(item.DeviceID)
 				})
 			}
 			if status == "confirmed" {
 				ui.Text("已确认，等待同步").
-					Style(s.PaddingX(10), s.PaddingY(4), s.Radius(8), s.FontSize(10), s.TextColor(tealColor))
+					Style(append(badgeAttrs(badgeOK), s.FontSize(11))...)
 			}
 		})
 }
 
 // pairingButton 绘制配对按钮：disabled 同时作用于无障碍语义与点击守卫
 // （AccessDisabled 不拦截点击）。
-func pairingButton(text string, disabled func() bool, bg s.Color, fg s.Color, onClick func()) {
+func pairingButton(text string, disabled func() bool, tone controlTone, onClick func()) {
 	ui.ButtonBase().
 		AccessDisabled(disabled).
 		OnClick(func() {
@@ -304,9 +301,9 @@ func pairingButton(text string, disabled func() bool, bg s.Color, fg s.Color, on
 			}
 			onClick()
 		}).
-		Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(bg)).
+		Style(controlButtonAttrs(tone)...).
 		Children(func() {
-			ui.Text(text).Style(s.FontSize(10), s.TextColor(fg))
+			ui.Text(text).Style(buttonLabelAttrs(tone)...)
 		})
 }
 

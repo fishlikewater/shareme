@@ -99,7 +99,7 @@ func TestWorkbenchStatusDotSitsAtRailBottom(t *testing.T) {
 	tester := ui.NewTester(View, 1360, 900)
 	defer tester.Close()
 
-	dot, ok := tester.Find("•")
+	dot, ok := tester.Find("服务状态")
 	if !ok {
 		t.Fatalf("status dot missing, texts=%q", tester.Texts())
 	}
@@ -154,4 +154,34 @@ func TestToggleSidebarWithoutHooks(t *testing.T) {
 	if SidebarCollapsedSignal().Get() {
 		t.Fatalf("toggleSidebar without hooks: not expanded")
 	}
+}
+
+// v3 WorkbenchFrame：命令失败以底部居中 toast（role=alert）出现，清除后消失；
+// 设备命令错误共用同一提示位。
+func TestCommandErrorToast(t *testing.T) {
+	resetWorkbench(t, snapshotWithUnread(0))
+	tester := ui.NewTester(View, 1280, 800)
+	defer tester.Close()
+
+	chatCommandError.Set("发送文件失败")
+	tester.Frame()
+	if !tester.HasText("发送文件失败") {
+		t.Fatalf("chat command error toast missing, texts=%q", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleAlert, "发送文件失败"); !ok {
+		t.Fatalf("toast must expose role=alert with the message")
+	}
+
+	chatCommandError.Set("")
+	tester.Frame()
+	if tester.HasText("发送文件失败") {
+		t.Fatalf("toast must clear with the error, texts=%q", tester.Texts())
+	}
+
+	deviceCommandError.Set("解除配对失败")
+	tester.Frame()
+	if !tester.HasText("解除配对失败") {
+		t.Fatalf("device command error toast missing, texts=%q", tester.Texts())
+	}
+	deviceCommandError.Set("")
 }

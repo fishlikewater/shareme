@@ -119,7 +119,7 @@ func devicesPanel() {
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 				Children(func() {
 					ui.Text("设备").
-						Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(secondaryColor), s.LetterSpacing(0.24))
 					ui.Text(func() string {
 						return fmt.Sprintf("已配对 %d 台", len(currentTrustedDevices(st)))
 					}).Style(s.FontSize(11), s.TextColor(mutedColor))
@@ -128,7 +128,7 @@ func devicesPanel() {
 				st.Version().Get()
 				return st.SyncError()
 			}).Style(s.FontSize(11), s.TextColor(errorColor))
-			ui.ScrollView().
+			ui.ScrollView().ScrollbarStyle(workbenchScrollbarStyle()).
 				Style(s.Grow(1), s.Width(s.Fill)).
 				Children(func() {
 					ui.Column().
@@ -142,8 +142,7 @@ func devicesPanel() {
 							ui.Show(func() bool {
 								return len(currentTrustedDevices(st)) == 0
 							}, func() {
-								ui.Text("还没有已配对设备，去“添加”页配对一台。").
-									Style(s.FontSize(11), s.TextColor(mutedColor), s.Padding(8))
+								emptyCard(func() string { return "还没有已配对设备，去“添加”页配对一台。" })
 							})
 						})
 				})
@@ -178,10 +177,18 @@ func deviceRow(item DeviceItem) {
 							s.Align(s.Center),
 							s.Background(func() s.Color {
 								if effectiveDeviceID(currentTrustedDevices(st)) == item.DeviceID {
-									return navActiveBg
+									return tealSoftBg
 								}
 								return s.RGBA(0, 0, 0, 0)
 							}),
+							s.BorderWidth(1),
+							s.BorderColor(func() s.Color {
+								if effectiveDeviceID(currentTrustedDevices(st)) == item.DeviceID {
+									return tealColor
+								}
+								return s.RGBA(0, 0, 0, 0)
+							}),
+							rowHoverAttr(),
 						).
 						Children(func() {
 							deviceAvatar(item)
@@ -281,19 +288,19 @@ func togglePeerPinned(item DeviceItem) {
 func deviceAvatar(item DeviceItem) {
 	ui.Box().
 		Style(
-			s.Width(36), s.Height(36), s.Radius(10),
-			s.Background(avatarBg),
+			s.Width(40), s.Height(40), s.Radius(radiusRow),
+			s.Background(avatarSoftBg),
 			s.Align(s.Center), s.Justify(s.Center),
 		).
 		Children(func() {
 			ui.Text(item.ShortName).
 				Style(
-					s.Width(36),
+					s.Width(40),
 					s.MaxLines(1),
 					s.TextAlign(s.Center),
-					s.FontSize(12),
-					s.FontWeight(s.Bold),
-					s.TextColor(onAccent),
+					s.FontSize(13),
+					s.FontWeight(s.Semibold),
+					s.TextColor(tealStrong),
 				)
 		})
 }
@@ -303,11 +310,10 @@ func deviceRowTop(item DeviceItem) {
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).
 		Children(func() {
 			if item.Pinned {
-				ui.Text("置顶").
-					Style(s.FontSize(9), s.TextColor(tealColor))
+				ui.Text("置顶").Style(append(badgeAttrs(badgeOK), s.FontSize(10))...)
 			}
 			ui.Text(item.DisplayName).
-				Style(s.Grow(1), s.MaxLines(1), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+				Style(s.Grow(1), s.MaxLines(1), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(textColor))
 		})
 }
 
@@ -326,8 +332,8 @@ func deviceRowBottom(item DeviceItem) {
 					}),
 				)
 			ui.Text(fmt.Sprintf("%d 个会话", item.SessionCount)).
-				Style(s.FontSize(10), s.TextColor(mutedColor))
+				Style(s.FontSize(11), s.TextColor(mutedColor))
 			ui.Text(deviceReachableText(item.Reachable)).
-				Style(s.FontSize(10), s.TextColor(mutedColor))
+				Style(s.FontSize(11), s.TextColor(mutedColor))
 		})
 }

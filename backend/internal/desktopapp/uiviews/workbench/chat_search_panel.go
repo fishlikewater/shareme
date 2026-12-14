@@ -112,18 +112,30 @@ func init() {
 // 对齐 v3 MessageSearchPanel。
 func chatSearchPanel() {
 	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(6), s.Padding(8), s.Radius(8), s.Background(navActiveBg)).
+		Style(
+			s.Width(s.Fill), s.Gap(8),
+			s.PaddingX(20), s.PaddingY(10),
+			s.Background(fileCardBg),
+			s.BorderColor(borderColor),
+			s.BorderWidth(s.Edges{Bottom: 1}),
+		).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
 				Children(func() {
 					ui.TextInput(searchQuery).
 						Placeholder("搜索当前会话的消息").
-						Style(s.Grow(1))
+						Style(append(inputAttrs(), s.Grow(1))...)
 					ui.ButtonBase().
+						Label("关闭搜索面板").
 						OnClick(func() { SetSearchOpen(false) }).
+						Style(
+							s.Width(28), s.Height(28), s.Radius(6),
+							s.Background(s.RGBA(0, 0, 0, 0)), rowHoverAttr(),
+							s.Align(s.Center), s.Justify(s.Center),
+						).
 						Children(func() {
-							ui.Text("×").Style(s.FontSize(12), s.TextColor(secondaryColor))
+							ui.Text("×").Style(s.FontSize(14), s.TextColor(mutedColor))
 						})
 				})
 			ui.Text(func() string {
@@ -138,14 +150,14 @@ func chatSearchPanel() {
 					}
 				}
 				return ""
-			}).Style(s.FontSize(10), s.TextColor(mutedColor))
+			}).Style(s.FontSize(11), s.TextColor(mutedColor))
 			ui.List(func() []appruntime.MessageSearchHitSnapshot {
 				return currentSearchHits()
 			}, func(hit appruntime.MessageSearchHitSnapshot) string {
 				return hit.Message.MessageID
 			}, func(hit appruntime.MessageSearchHitSnapshot, _ ui.ListRow) {
 				searchHitRow(hit)
-			}).Style(s.Height(180), s.Width(s.Fill))
+			}).ScrollbarStyle(workbenchScrollbarStyle()).Style(s.Height(180), s.Width(s.Fill))
 		})
 }
 
@@ -157,7 +169,7 @@ func searchHitRow(hit appruntime.MessageSearchHitSnapshot) {
 				viewHooks.OnSelectSearchHit(hit)
 			}
 		}).
-		Style(s.Width(s.Fill), s.PaddingX(8), s.PaddingY(4), s.Radius(6)).
+		Style(s.Width(s.Fill), s.PaddingX(8), s.PaddingY(6), s.Radius(6), rowHoverAttr()).
 		Children(func() {
 			ui.Column().
 				Style(s.Width(s.Fill), s.Gap(2)).

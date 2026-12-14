@@ -244,7 +244,7 @@ func confirmApplyUpdate() {
 
 // settingsPanel 绘制设置主区：常规设置、软件更新与网络提示卡片。
 func settingsPanel(st *store.Store) {
-	ui.ScrollView().
+	ui.ScrollView().ScrollbarStyle(workbenchScrollbarStyle()).
 		Style(s.Grow(1), s.Height(s.Fill), s.Background(bgColor)).
 		Children(func() {
 			ui.Column().
@@ -252,7 +252,7 @@ func settingsPanel(st *store.Store) {
 				Children(func() {
 					ui.Text("设置").Style(s.FontSize(11), s.TextColor(mutedColor))
 					ui.Text("设置").
-						Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(textColor))
+						Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(textColor))
 					ui.Text(func() string {
 						return settingsCommandError.Get()
 					}).Style(s.FontSize(11), s.TextColor(errorColor))
@@ -265,34 +265,35 @@ func settingsPanel(st *store.Store) {
 
 func generalSettingsCard() {
 	ui.Column().
-		Style(s.Width(560), s.Gap(8), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		Label("常规设置卡片").
+		Style(append(cardAttrs(), s.Width(560), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Text("常规设置").
-				Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
 			ui.Text("本机设备名称").
-				Style(s.FontSize(11), s.TextColor(secondaryColor))
+				Style(s.FontSize(12), s.TextColor(secondaryColor))
 			ui.TextInput(settingsNameDraft).
 				Placeholder("例如：小鱼的工作站").
 				MaxLength(32).
 				ReadOnly(settingsInputDisabled).
 				OnSubmit(func() { submitSettings() }).
-				Style(s.Width(s.Fill)).
+				Style(append(inputAttrs(), s.Width(s.Fill))...).
 				Label("设备名称")
 			ui.Text("下载目录").
-				Style(s.FontSize(11), s.TextColor(secondaryColor))
+				Style(s.FontSize(12), s.TextColor(secondaryColor))
 			ui.TextInput(settingsDirDraft).
 				Placeholder("接收文件的保存目录").
 				ReadOnly(settingsInputDisabled).
 				OnSubmit(func() { submitSettings() }).
-				Style(s.Width(s.Fill)).
+				Style(append(inputAttrs(), s.Width(s.Fill))...).
 				Label("下载目录")
 			ui.Text("自动接收文件上限（MB）").
-				Style(s.FontSize(11), s.TextColor(secondaryColor))
+				Style(s.FontSize(12), s.TextColor(secondaryColor))
 			ui.TextInput(settingsLimitDraft).
 				Placeholder("例如：200").
 				ReadOnly(settingsInputDisabled).
 				OnSubmit(func() { submitSettings() }).
-				Style(s.Width(s.Fill)).
+				Style(append(inputAttrs(), s.Width(s.Fill))...).
 				Label("自动接收上限（MB）")
 			ui.Row().
 				Style(s.Align(s.Center), s.Gap(8)).
@@ -300,14 +301,14 @@ func generalSettingsCard() {
 					ui.ButtonBase().
 						AccessDisabled(settingsInputDisabled).
 						OnClick(func() { submitSettings() }).
-						Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
+						Style(controlButtonAttrs(tonePrimary)...).
 						Children(func() {
 							ui.Text(func() string {
 								if settingsBusy.Get() {
 									return "保存中…"
 								}
 								return "保存设置"
-							}).Style(s.FontSize(10), s.TextColor(onAccent))
+							}).Style(buttonLabelAttrs(tonePrimary)...)
 						})
 					ui.Show(func() bool { return !settingsLoaded.Get() }, func() {
 						ui.Text(func() string {
@@ -315,11 +316,7 @@ func generalSettingsCard() {
 								return "正在读取本机设置…"
 							}
 							return "尚未读取到本机设置"
-						}).Style(
-							s.PaddingX(8), s.PaddingY(3), s.Radius(6),
-							s.Background(navActiveBg),
-							s.FontSize(10), s.TextColor(mutedColor),
-						)
+						}).Style(append(badgeAttrs(badgeNeutral), s.TextColor(mutedColor))...)
 					})
 				})
 			ui.Text(func() string {
@@ -391,10 +388,11 @@ func updateShowReleaseLink() bool {
 
 func updateCard() {
 	ui.Column().
-		Style(s.Width(560), s.Gap(8), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		Label("软件更新卡片").
+		Style(append(cardAttrs(), s.Width(560), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Text("软件更新").
-				Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
 			ui.Text(func() string {
 				return currentVersionLine()
 			}).Style(s.FontSize(11), s.TextColor(mutedColor))
@@ -420,7 +418,7 @@ func updateCard() {
 				phase := state.Phase
 				return (phase == "available" || phase == "ready") && state.ReleaseNotes != ""
 			}, func() {
-				ui.ScrollView().
+				ui.ScrollView().ScrollbarStyle(workbenchScrollbarStyle()).
 					Style(s.MaxHeight(160), s.Width(s.Fill)).
 					Children(func() {
 						ui.Text(func() string {
@@ -470,7 +468,7 @@ func downloadProgressBar() {
 		Style(s.Align(s.Center), s.Gap(8)).
 		Children(func() {
 			ui.Box().
-				Style(s.Width(260), s.Height(6), s.Radius(3), s.Background(progressTrackBg)).
+				Style(s.Width(260), s.Height(6), s.Radius(3), s.Background(trackBg)).
 				Children(func() {
 					ui.Box().
 						Style(
@@ -489,14 +487,14 @@ func downloadProgressBar() {
 // updatePrimaryButton/updateSecondaryButton 绘制更新卡按钮；label 支持
 // 静态文案或响应式文案（检查中…），disabled 同时作用于语义与点击。
 func updatePrimaryButton(label any, disabled func() bool, onClick func()) {
-	updateActionButton(label, disabled, tealColor, onAccent, onClick)
+	updateActionButton(label, disabled, tonePrimary, onClick)
 }
 
 func updateSecondaryButton(label any, disabled func() bool, onClick func()) {
-	updateActionButton(label, disabled, navActiveBg, secondaryColor, onClick)
+	updateActionButton(label, disabled, toneSecondary, onClick)
 }
 
-func updateActionButton(label any, disabled func() bool, bg s.Color, fg s.Color, onClick func()) {
+func updateActionButton(label any, disabled func() bool, tone controlTone, onClick func()) {
 	ui.ButtonBase().
 		AccessDisabled(disabled).
 		OnClick(func() {
@@ -505,7 +503,7 @@ func updateActionButton(label any, disabled func() bool, bg s.Color, fg s.Color,
 			}
 			onClick()
 		}).
-		Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(bg)).
+		Style(controlButtonAttrs(tone)...).
 		Children(func() {
 			text := func() string {
 				if fn, ok := label.(func() string); ok {
@@ -514,7 +512,7 @@ func updateActionButton(label any, disabled func() bool, bg s.Color, fg s.Color,
 				return label.(string)
 			}
 			ui.Text(func() string { return text() }).
-				Style(s.FontSize(10), s.TextColor(fg))
+				Style(buttonLabelAttrs(tone)...)
 		})
 }
 
@@ -559,12 +557,13 @@ func issuesCard(st *store.Store) {
 		return model.Key
 	}, func(model issuesCardModel) {
 		ui.Column().
-			Style(s.Width(560), s.Gap(4), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+			Label("网络提示卡片").
+			Style(append(cardAttrs(), s.Width(560), s.Gap(6), s.Padding(18))...).
 			Children(func() {
 				ui.Text("网络提示").
-					Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(textColor))
+					Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
 				for _, issue := range model.Issues {
-					ui.Text(issue).Style(s.FontSize(11), s.TextColor(secondaryColor))
+					ui.Text(issue).Style(s.FontSize(12), s.TextColor(warnText))
 				}
 			})
 	})
@@ -615,47 +614,44 @@ func settingsSidebarPanel(st *store.Store) {
 		})
 }
 
-// applyInstallDialog 安装更新确认框（对齐 v3 ConfirmDialog 文案）。
+// applyInstallDialog 安装更新确认框（v3 ConfirmDialog：420/22/14 + 34/8/13 按钮）。
 func applyInstallDialog() {
 	ui.Dialog(applyConfirmOpen, func(panel ui.Element) {
-		ui.Column().
-			Style(s.Gap(8), s.Width(420), s.Padding(16), s.Radius(12), s.Background(fileCardBg)).
+		panel.Label("安装更新确认框").Style(dialogPanelAttrs()...)
+		ui.Text("安装更新").Style(dialogTitleAttrs()...)
+		ui.Text(func() string {
+			latest := updateState.Get().LatestVersion
+			if latest != "" {
+				return fmt.Sprintf("shareme 将退出，由更新助手替换为 %s 并重新启动。", latest)
+			}
+			return "shareme 将退出，由更新助手替换当前版本并重新启动。"
+		}).Style(dialogBodyAttrs()...)
+		ui.Row().
+			Style(dialogActionsAttrs()...).
 			Children(func() {
-				ui.Text("安装更新").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(textColor))
-				ui.Text(func() string {
-					latest := updateState.Get().LatestVersion
-					if latest != "" {
-						return fmt.Sprintf("shareme 将退出，由更新助手替换为 %s 并重新启动。", latest)
-					}
-					return "shareme 将退出，由更新助手替换当前版本并重新启动。"
-				}).Style(s.FontSize(11), s.TextColor(secondaryColor))
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return applyBusy.Get() }).
+					OnClick(func() {
+						if applyBusy.Get() {
+							return
+						}
+						applyConfirmOpen.Set(false)
+					}).
+					Style(controlButtonAttrs(toneSecondary)...).
 					Children(func() {
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return applyBusy.Get() }).
-							OnClick(func() {
-								if applyBusy.Get() {
-									return
-								}
-								applyConfirmOpen.Set(false)
-							}).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(navActiveBg)).
-							Children(func() {
-								ui.Text("取消").Style(s.FontSize(10), s.TextColor(secondaryColor))
-							})
-						ui.ButtonBase().
-							AccessDisabled(func() bool { return applyBusy.Get() }).
-							OnClick(func() { confirmApplyUpdate() }).
-							Style(s.PaddingX(12), s.PaddingY(5), s.Radius(6), s.Background(tealColor)).
-							Children(func() {
-								ui.Text(func() string {
-									if applyBusy.Get() {
-										return "处理中…"
-									}
-									return "退出并安装"
-								}).Style(s.FontSize(10), s.TextColor(onAccent))
-							})
+						ui.Text("取消").Style(buttonLabelAttrs(toneSecondary)...)
+					})
+				ui.ButtonBase().
+					AccessDisabled(func() bool { return applyBusy.Get() }).
+					OnClick(func() { confirmApplyUpdate() }).
+					Style(controlButtonAttrs(tonePrimary)...).
+					Children(func() {
+						ui.Text(func() string {
+							if applyBusy.Get() {
+								return "处理中…"
+							}
+							return "退出并安装"
+						}).Style(buttonLabelAttrs(tonePrimary)...)
 					})
 			})
 	})

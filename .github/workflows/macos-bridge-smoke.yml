@@ -73,6 +73,13 @@ jobs:
             sleep 2
           done
           kill "$app_pid" 2>/dev/null || true
+          # SIGTERM 可能被应用忽略（run 49249653847 实测）：有界等待后强杀，
+          # 避免 wait 永久阻塞把 job 拖到超时。
+          for _ in 1 2 3 4 5; do
+            kill -0 "$app_pid" 2>/dev/null || break
+            sleep 1
+          done
+          kill -9 "$app_pid" 2>/dev/null || true
           wait "$app_pid" 2>/dev/null || true
           echo "=== outcome: $outcome ==="
           echo "=== app.log ==="

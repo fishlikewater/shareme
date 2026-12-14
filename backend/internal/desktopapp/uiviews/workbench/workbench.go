@@ -11,6 +11,7 @@ import (
 // 面板内容由 3.2–3.6 任务填充；折叠状态由 shell 在建模前经
 // SetSidebarCollapsed 恢复。
 func View() {
+	applyWorkbenchTheme()
 	ui.Row().
 		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor)).
 		Children(func() {

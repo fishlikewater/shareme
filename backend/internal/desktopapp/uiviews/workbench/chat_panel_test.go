@@ -201,6 +201,54 @@ func TestChatPanelHeaderMatchesV3Style(t *testing.T) {
 	}
 }
 
+// TestChatHeaderCompactSingleLine 锁定用户反馈的单行状态条：
+// 头部高度 ≤44（v3 两行布局约 66-72 会失败）、头像 28×28、
+// 徽标与设备名副文案与头像同一垂直中心线。
+func TestChatHeaderCompactSingleLine(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	header, ok := tester.Find("聊天头部")
+	if !ok {
+		t.Fatalf("chat header rect missing, texts=%q", tester.Texts())
+	}
+	if header.H > 44 || header.H < 36 {
+		t.Fatalf("chat header height = %.1f, want compact single-line ~40 (<=44)", header.H)
+	}
+	avatar, ok := tester.Find("会话头像")
+	if !ok {
+		t.Fatalf("header avatar missing, texts=%q", tester.Texts())
+	}
+	if avatar.W != 28 || avatar.H != 28 {
+		t.Fatalf("header avatar = %.1fx%.1f, want 28x28", avatar.W, avatar.H)
+	}
+	center := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	for _, label := range []string{"已信任", "办公室副机"} {
+		rect, ok := tester.Find(label)
+		if !ok {
+			t.Fatalf("header element %q missing, texts=%q", label, tester.Texts())
+		}
+		if d := center(rect) - center(avatar); d > 2 || d < -2 {
+			t.Fatalf("%q center offset %.1f from avatar center, want one line", label, d)
+		}
+	}
+}
+
+// TestChatHeaderHidesDuplicateDeviceName 未改名会话的标题即设备名：
+// 副文案必须省略，「办公室副机」只剩侧栏行与头部标题两处（重复渲染会增至 3）。
+func TestChatHeaderHidesDuplicateDeviceName(t *testing.T) {
+	sn := chatSnapshot()
+	sn.Conversations[0].Name = "办公室副机"
+	st := resetWorkbench(t, sn)
+	SetSelectedConversationID("conv-a")
+	openChatWindow(st, "conv-a", false)
+	tester := ui.NewTester(View, 1360, 900)
+	defer tester.Close()
+
+	if got := exactTextCount(tester, "办公室副机"); got != 2 {
+		t.Fatalf("duplicate device name must be omitted, count = %d, texts=%q", got, tester.Texts())
+	}
+}
+
 func TestChatPanelLoadOlderButton(t *testing.T) {
 	st := resetWorkbench(t, chatSnapshot())
 	SetSelectedConversationID("conv-a")
@@ -591,20 +639,46 @@ func countExactText(tester *ui.Tester, want string) int {
 	return count
 }
 
+// countAccessNamed 按无障碍名统计元素数（图标按钮无文本节点，用名字断言）。
+func countAccessNamed(tester *ui.Tester, name string) int {
+	count := 0
+	for _, an := range tester.AccessAll() {
+		if an.Name == name {
+			count++
+		}
+	}
+	return count
+}
+
+// countDarkPixels 统计矩形内深色像素（<200），用于证明图标显隐。
+func countDarkPixels(tester *ui.Tester, rect ui.Rect) int {
+	img := tester.Image()
+	count := 0
+	for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+		for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+			r, _, _, _ := img.At(x, y).RGBA()
+			if r>>8 < 200 {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 func TestChatBubbleCopyWritesClipboardAndShowsTip(t *testing.T) {
 	tester, st := setupChat(t)
 
-	if got := countExactText(tester, "复制"); got != 2 {
+	if got := countAccessNamed(tester, "复制消息文本"); got != 2 {
 		t.Fatalf("copy buttons = %d, want 2 (one per text bubble)", got)
 	}
-	if got := countExactText(tester, "删除"); got != 2 {
+	if got := countAccessNamed(tester, "删除消息"); got != 2 {
 		t.Fatalf("delete buttons = %d, want 2", got)
 	}
 	if tester.HasText("已复制") {
 		t.Fatalf("tip must not show before copy, texts=%q", tester.Texts())
 	}
 
-	if err := tester.Click("复制"); err != nil {
+	if err := tester.Click("复制消息文本"); err != nil {
 		t.Fatalf("click copy: %v", err)
 	}
 	// 剪贴板写入经粘贴回读验证（Cmd+V 为平台快捷键：Windows=Ctrl）
@@ -642,7 +716,7 @@ func TestChatBubbleDeleteInvokesHookAndClearsError(t *testing.T) {
 		t.Fatalf("delete error line missing, texts=%q", tester.Texts())
 	}
 
-	if err := tester.Click("删除"); err != nil {
+	if err := tester.Click("删除消息"); err != nil {
 		t.Fatalf("click delete: %v", err)
 	}
 	if len(deleted) != 1 || deleted[0] != "m1" {
@@ -681,14 +755,17 @@ func TestFileCardDeleteButtons(t *testing.T) {
 	SetHooks(Hooks{OnDeleteMessage: func(_, messageID string) { deleted = append(deleted, messageID) }})
 	defer SetHooks(Hooks{})
 
-	// 文件卡：5 张可删（mf1/mf2/mf3/mf4/mf6）+ 文本气泡 1 = 6 个「删除」；缺失卡 2 个「清除」
-	if got := countExactText(tester, "删除"); got != 6 {
-		t.Fatalf("delete buttons = %d, want 6 (5 file cards + 1 text bubble), texts=%q", got, tester.Texts())
+	// 文件卡：5 张可删（mf1/mf2/mf3/mf4/mf6）+ 文本气泡 1；缺失卡 2 张清除
+	if got := countAccessNamed(tester, "删除文件消息"); got != 5 {
+		t.Fatalf("file delete buttons = %d, want 5, texts=%q", got, tester.Texts())
 	}
-	if got := countExactText(tester, "清除"); got != 2 {
+	if got := countAccessNamed(tester, "删除消息"); got != 1 {
+		t.Fatalf("text bubble delete buttons = %d, want 1", got)
+	}
+	if got := countAccessNamed(tester, "清除缺失文件"); got != 2 {
 		t.Fatalf("clear buttons = %d, want 2 (missing cards)", got)
 	}
-	if err := tester.Click("清除"); err != nil {
+	if err := tester.Click("清除缺失文件"); err != nil {
 		t.Fatalf("click clear: %v", err)
 	}
 	if len(deleted) != 1 || deleted[0] != "mf5" {
@@ -1248,7 +1325,7 @@ func TestChatFileEntryIgnoredWhileBusy(t *testing.T) {
 	pendingLocalFile.Set(appruntime.LocalFileSnapshot{LocalFileID: "lf-busy", DisplayName: "x.bin", Size: 1})
 	tester.Frame()
 
-	// 「+」在忙碌期不得展开菜单（AccessDisabled 仅是语义，OnClick 显式守卫）。
+	// 「+」在忙碌期不得展开菜单（Disabled 阻断浮层打开）。
 	_ = tester.Click("更多发送方式")
 	tester.Frame()
 	if attachMenuOpen.Get() || hasExactText(tester, "选择文件") {
@@ -1269,11 +1346,11 @@ func TestChatFileEntryIgnoredWhileBusy(t *testing.T) {
 func TestChatBubbleV3PixelsAndFont(t *testing.T) {
 	tester, _ := setupChat(t)
 
-	out, ok := tester.Find("消息气泡 m1")
+	out, ok := tester.Find("气泡背景 m1")
 	if !ok {
 		t.Fatalf("outgoing bubble missing, texts=%q", tester.Texts())
 	}
-	in, ok := tester.Find("消息气泡 m2")
+	in, ok := tester.Find("气泡背景 m2")
 	if !ok {
 		t.Fatalf("incoming bubble missing, texts=%q", tester.Texts())
 	}
@@ -1346,28 +1423,64 @@ func TestChatComposerInputV3Style(t *testing.T) {
 	}
 }
 
-// v3 附件菜单浮层：180 宽、13 号菜单项。删掉菜单宽度即失败。
-func TestChatAttachMenuV3Spec(t *testing.T) {
+// 附件菜单为「+」上方浮层：打开前后消息列表几何不变，不再推挤聊天内容。
+func TestAttachMenuFloatsWithoutPushingLayout(t *testing.T) {
 	tester, _ := setupChat(t)
 
+	bubbleBefore, ok := tester.Find("气泡背景 m2")
+	if !ok {
+		t.Fatalf("incoming bubble missing")
+	}
+	toggle, ok := tester.Find("更多发送方式")
+	if !ok {
+		t.Fatalf("attach toggle missing")
+	}
 	if err := tester.Click("更多发送方式"); err != nil {
 		t.Fatalf("open attach menu: %v", err)
 	}
 	tester.Frame()
-	menu, ok := tester.Find("附件菜单")
+	item, ok := tester.Find("选择文件")
 	if !ok {
-		t.Fatalf("attach menu container missing, texts=%q", tester.Texts())
+		t.Fatalf("attach menu item missing, texts=%q", tester.Texts())
 	}
-	if menu.W < 179 || menu.W > 181 {
-		t.Fatalf("attach menu width = %v, want 180", menu.W)
+	if item.H < 16 {
+		t.Fatalf("attach menu item height = %v, want 13px font row", item.H)
 	}
-	for _, label := range []string{"选择文件", "极速发送大文件"} {
-		item, ok := tester.Find(label)
-		if !ok {
-			t.Fatalf("attach menu item %q missing", label)
-		}
-		if item.H < 16 {
-			t.Fatalf("attach menu item %q height = %v, want 13px font row", label, item.H)
-		}
+	if !hasExactText(tester, "极速发送大文件") {
+		t.Fatalf("accelerated entry missing, texts=%q", tester.Texts())
+	}
+	bubbleAfter, ok := tester.Find("气泡背景 m2")
+	if !ok || bubbleAfter != bubbleBefore {
+		t.Fatalf("chat content moved when attach menu opened: before=%v after=%v", bubbleBefore, bubbleAfter)
+	}
+	if item.Y+item.H > toggle.Y {
+		t.Fatalf("attach menu must float above the toggle: item bottom=%v toggle top=%v", item.Y+item.H, toggle.Y)
+	}
+}
+
+// v3 气泡操作：复制/删除位于气泡下方、默认隐形，悬停消息卡后显示图标。
+func TestBubbleActionsHiddenUntilHover(t *testing.T) {
+	tester, _ := setupChat(t)
+
+	action, ok := tester.Find("复制消息文本")
+	if !ok {
+		t.Fatalf("copy action missing from access tree")
+	}
+	bubble, ok := tester.Find("气泡背景 m1")
+	if !ok {
+		t.Fatalf("outgoing bubble missing")
+	}
+	if action.Y < bubble.Y+bubble.H {
+		t.Fatalf("actions must sit below the bubble: action=%v bubble=%v", action, bubble)
+	}
+	if dark := countDarkPixels(tester, action); dark > 3 {
+		t.Fatalf("actions must be invisible before hover, dark pixels=%d", dark)
+	}
+	if err := tester.Hover("消息正文 m1"); err != nil {
+		t.Fatalf("hover bubble: %v", err)
+	}
+	tester.Frame()
+	if dark := countDarkPixels(tester, action); dark < 10 {
+		t.Fatalf("actions must show on hover, dark pixels=%d", dark)
 	}
 }

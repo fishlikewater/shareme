@@ -73,8 +73,8 @@ func TestSelectionModeBulkDeleteFlow(t *testing.T) {
 	if got := countNodesContaining(tester, "✓"); got < 1 {
 		t.Fatalf("selected row must show check glyph, got %d", got)
 	}
-	if got := countNodesContaining(tester, "复制"); got != 0 {
-		t.Fatalf("copy action must hide in selection mode, got %d", got)
+	if countAccessNamed(tester, "复制消息文本") != 0 || countAccessNamed(tester, "删除消息") != 0 {
+		t.Fatalf("bubble actions must hide in selection mode, texts=%q", tester.Texts())
 	}
 
 	// 取消勾选后 glyph 还原

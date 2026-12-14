@@ -11,6 +11,7 @@ import (
 // 跳转与回底恢复最新页由壳的历史状态机执行。
 type Hooks struct {
 	OnSidebarToggled      func(collapsed bool)
+	OnThemeToggled        func(dark bool)
 	OnSelectConversation  func(conversationID string)
 	OnLoadOlder           func()
 	OnSendText            func(conversationID, body string)

@@ -18,14 +18,11 @@ func SetSelectedConversationID(id string) { selectedConversationID.Set(id) }
 func SelectedConversationIDSignal() *ui.Signal[string] { return selectedConversationID }
 
 var (
-	// sessionMenuOpenID 是展开了「···」操作的会话 ID（同时最多一个）。
-	sessionMenuOpenID   = ui.NewSignal("")
 	sessionCommandError = ui.NewSignal("")
 )
 
-// resetSessionAssistState 复位会话行菜单、命令错误行与删除确认框（测试辅助）。
+// resetSessionAssistState 复位会话命令错误行与删除确认框（测试辅助）。
 func resetSessionAssistState() {
-	sessionMenuOpenID.Set("")
 	sessionCommandError.Set("")
 	deleteConversationConfirmOpen.Set(false)
 	deleteConversationTargetID.Set("")
@@ -97,13 +94,9 @@ func sessionItemsSource(st *store.Store) func() []SessionItem {
 }
 
 func sessionRow(item SessionItem) {
-	menuOpen := func() bool { return sessionMenuOpenID.Get() == item.ConversationID }
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
-		ContextMenu(func(*ui.Menu) {
-			// 对齐 v3：右键行直接展开行内操作菜单（空菜单不弹原生层）。
-			openSessionMenu(item.ConversationID)
-		}).
+		PopoverMenu(func(m *ui.Menu) { buildSessionMenu(m, item) }).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
@@ -125,7 +118,6 @@ func sessionRow(item SessionItem) {
 							rowHoverAttr(),
 						).
 						OnClick(func() {
-							sessionMenuOpenID.Set("")
 							selectSessionByID(item.ConversationID)
 						}).
 						Children(func() {
@@ -137,62 +129,38 @@ func sessionRow(item SessionItem) {
 									sessionBottomLine(item)
 								})
 						})
-					sessionMenuToggle(item, menuOpen)
+					sessionMenuToggle(item)
 				})
-			ui.Show(menuOpen, func() {
-				ui.Row().
-					Style(s.Width(s.Fill), s.Gap(6), s.PaddingX(8)).
-					Children(func() {
-						sessionMenuButton("重命名会话", secondaryColor, func() {
-							sessionMenuOpenID.Set("")
-							openRenameDialogForID(store.Default(), item.ConversationID)
-						})
-						sessionMenuButton("删除会话", errorColor, func() {
-							sessionMenuOpenID.Set("")
-							openDeleteConversationConfirm(store.Default(), item.ConversationID)
-						})
-					})
-			})
 		})
 }
 
-// openSessionMenu 展开指定会话的行内操作菜单（右键与「···」共用入口）。
-func openSessionMenu(conversationID string) {
-	sessionMenuOpenID.Set(conversationID)
+// buildSessionMenu 填充会话行浮层菜单（右键与「···」共用）。
+func buildSessionMenu(m *ui.Menu, item SessionItem) {
+	m.Style(menuPanelAttrs()...)
+	m.ItemStyle(menuItemAttrs()...)
+	m.Item("重命名会话").OnClick(func() {
+		openRenameDialogForID(store.Default(), item.ConversationID)
+	})
+	m.Item("删除会话").Danger().OnClick(func() {
+		openDeleteConversationConfirm(store.Default(), item.ConversationID)
+	})
 }
 
-// sessionMenuToggle 绘制行尾「···」按钮，a11y 名对齐 v3「{会话名} 操作」。
-func sessionMenuToggle(item SessionItem, menuOpen func() bool) {
+// sessionMenuToggle 绘制行尾「···」按钮：点击弹出与右键一致的浮层菜单，
+// a11y 名对齐 v3「{会话名} 操作」。
+func sessionMenuToggle(item SessionItem) {
 	ui.ButtonBase().
 		Label(SessionLabel(item)+" 操作").
 		Style(
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
-			s.Background(func() s.Color {
-				if menuOpen() {
-					return navActiveBg
-				}
-				return s.RGBA(0, 0, 0, 0)
-			}),
+			rowHoverAttr(),
 		).
-		OnClick(func() {
-			if menuOpen() {
-				sessionMenuOpenID.Set("")
-				return
-			}
-			sessionMenuOpenID.Set(item.ConversationID)
-		}).
+		PopoverMenuButton(
+			func(m *ui.Menu) { buildSessionMenu(m, item) },
+			ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}},
+		).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(secondaryColor))
-		})
-}
-
-// sessionMenuButton 绘制行内操作项（重命名会话/删除会话）。
-func sessionMenuButton(label string, color s.Color, onClick func()) {
-	ui.ButtonBase().
-		Style(s.PaddingX(8), s.PaddingY(4), s.Radius(6), s.Background(navActiveBg)).
-		OnClick(onClick).
-		Children(func() {
-			ui.Text(label).Style(s.FontSize(10), s.TextColor(color))
 		})
 }
 

@@ -67,28 +67,35 @@ func TestDevicesPanelListsTrustedWithBadges(t *testing.T) {
 func TestDeviceRowMenuOpensActions(t *testing.T) {
 	tester := setupDevices(t)
 
-	// 真实右键驱动行 Column 的 ContextMenu：菜单打开到被点击的设备行。
+	rowBefore, ok := tester.Find("办公室副机")
+	if !ok {
+		t.Fatalf("device row rect missing, texts=%q", tester.Texts())
+	}
+	// 真实右键驱动行浮层菜单：菜单项在指针处弹出，而不是行内按钮。
 	if err := tester.RightClick("办公室副机"); err != nil {
 		t.Fatalf("right-click device row: %v", err)
 	}
 	tester.Frame()
-	if deviceMenuOpenID.Get() != "peer-1" {
-		t.Fatalf("device menu open id = %q, want peer-1", deviceMenuOpenID.Get())
-	}
 	for _, label := range []string{"备注", "置顶", "删除设备"} {
 		if !hasExactText(tester, label) {
 			t.Fatalf("device menu item %q missing, texts=%q", label, tester.Texts())
 		}
 	}
+	item := assertFloatingMenuGeometry(t, tester, "备注")
+	// 浮层在指针（被点击行带）处弹出；行内展开会把菜单项推到行下方。
+	if item.Y < rowBefore.Y-8 || item.Y > rowBefore.Y+rowBefore.H+8 {
+		t.Fatalf("menu item Y = %.1f not at clicked row band %.1f..%.1f", item.Y, rowBefore.Y, rowBefore.Y+rowBefore.H)
+	}
+	assertRowStable(t, tester, "办公室副机", rowBefore)
 
 	// 删除设备项直接打开确认框，目标为行内设备。
 	if err := tester.Click("删除设备"); err != nil {
 		t.Fatalf("click delete device: %v", err)
 	}
 	tester.Frame()
-	if deviceMenuOpenID.Get() != "" || deletePeerTargetID.Get() != "peer-1" || !deletePeerConfirmOpen.Get() {
-		t.Fatalf("delete device confirm = (%v,%q,%v), want open peer-1",
-			deletePeerConfirmOpen.Get(), deletePeerTargetID.Get(), deviceMenuOpenID.Get())
+	if deletePeerTargetID.Get() != "peer-1" || !deletePeerConfirmOpen.Get() {
+		t.Fatalf("delete device confirm = (%v,%q), want open peer-1",
+			deletePeerConfirmOpen.Get(), deletePeerTargetID.Get())
 	}
 	deletePeerConfirmOpen.Set(false)
 

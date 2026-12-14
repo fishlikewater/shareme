@@ -93,6 +93,37 @@ func TestStyleHelpersRender(t *testing.T) {
 	}
 }
 
+// TestMenuStyleHelpersRender 锁定菜单项 12/8 内边：去掉 ItemStyle 后菜单项
+// 回到主题默认内边（13px 文本 + 默认 6.7 ≈ 26.7 高），H<28 断言即失败。
+func TestMenuStyleHelpersRender(t *testing.T) {
+	view := func() {
+		ui.ButtonBase().
+			Label("菜单锚点").
+			Style(s.Padding(8)).
+			PopoverMenuButton(func(m *ui.Menu) {
+				m.Style(menuPanelAttrs()...)
+				m.ItemStyle(menuItemAttrs()...)
+				m.Item("复制").OnClick(func() {})
+			}).
+			Children(func() {
+				ui.Text("菜单锚点")
+			})
+	}
+	tester := ui.NewTester(view, 420, 360)
+	defer tester.Close()
+	if err := tester.Click("菜单锚点"); err != nil {
+		t.Fatalf("open menu: %v", err)
+	}
+	tester.Frame()
+	item, ok := tester.Find("复制")
+	if !ok {
+		t.Fatalf("menu item missing, texts=%q", tester.Texts())
+	}
+	if item.H < 28 {
+		t.Fatalf("menu item height = %v, want 13px text + 8/8 padding", item.H)
+	}
+}
+
 // v3 滚动条：6px 圆角 thumb、--ms-scrollbar 主题色、无 track。
 func TestWorkbenchScrollbarStyleMatchesV3(t *testing.T) {
 	style := workbenchScrollbarStyle()

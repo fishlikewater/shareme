@@ -33,6 +33,7 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)
+	SetThemePreference(false)
 	SetSelectedConversationID("")
 	return st
 }

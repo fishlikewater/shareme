@@ -657,8 +657,7 @@ func TestUpdateOpenReleaseHook(t *testing.T) {
 	}
 }
 
-// v3 设置卡片与表单：卡 560 宽、1px 边框、输入框 36 高。删掉 cardAttrs/
-// inputAttrs 会让边框像素与高度断言失败。
+// v3 设置卡片与表单：卡片铺满内容列（左右 24 内边对称）、1px 边框、输入框 36 高。
 func TestSettingsCardsAndInputsV3Style(t *testing.T) {
 	tester := setupSettingsView(t, chatSnapshot())
 	loadDefaultSettings(t, tester)
@@ -667,8 +666,11 @@ func TestSettingsCardsAndInputsV3Style(t *testing.T) {
 	if !ok {
 		t.Fatalf("settings card missing, texts=%q", tester.Texts())
 	}
-	if card.W < 559 || card.W > 561 {
-		t.Fatalf("settings card width = %v, want 560", card.W)
+	if card.X < 23 || card.X > 25 {
+		t.Fatalf("settings card left = %v, want content padding 24", card.X)
+	}
+	if right := card.X + card.W; right < 875 || right > 877 {
+		t.Fatalf("settings card right = %v, want 900-24", right)
 	}
 	near := func(got int, want uint8, tol int) bool {
 		diff := got - int(want)
@@ -694,6 +696,43 @@ func TestSettingsCardsAndInputsV3Style(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("settings name input not found in access tree")
+	}
+}
+
+// v3 外观卡：浅色/深色切换即时生效并回报壳持久化。
+func TestThemeCardSwitchesTheme(t *testing.T) {
+	tester := setupSettingsView(t, settingsSystemSnapshot())
+	loadDefaultSettings(t, tester)
+
+	var toggled []bool
+	SetHooks(Hooks{OnThemeToggled: func(dark bool) { toggled = append(toggled, dark) }})
+	defer SetHooks(Hooks{})
+
+	if !tester.HasText("外观") || !tester.HasText("选择浅色或深色主题，切换后立即生效并记住偏好。") {
+		t.Fatalf("theme card copy missing, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("深色主题"); err != nil {
+		t.Fatalf("click dark theme: %v", err)
+	}
+	tester.Frame()
+	if !themeDark.Get() || len(toggled) != 1 || !toggled[0] {
+		t.Fatalf("theme state = (%v, %v), want dark", themeDark.Get(), toggled)
+	}
+	r, _, _, _ := tester.Image().At(700, 320).RGBA()
+	if r>>8 > 100 {
+		t.Fatalf("dark theme background r = %d, want dark", r>>8)
+	}
+
+	if err := tester.Click("浅色主题"); err != nil {
+		t.Fatalf("click light theme: %v", err)
+	}
+	tester.Frame()
+	if themeDark.Get() || len(toggled) != 2 || toggled[1] {
+		t.Fatalf("theme state = (%v, %v), want light", themeDark.Get(), toggled)
+	}
+	r, _, _, _ = tester.Image().At(700, 320).RGBA()
+	if r>>8 < 200 {
+		t.Fatalf("light theme background r = %d, want light", r>>8)
 	}
 }
 

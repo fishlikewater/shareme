@@ -24,6 +24,9 @@ import (
 //go:embed assets/tray.png
 var trayIconPNG []byte
 
+//go:embed assets/app-icon.png
+var appIconPNG []byte
+
 type mygoShell struct {
 	desktopApp *DesktopApp
 	win        *mygo.Window
@@ -40,13 +43,16 @@ func newMygoShell(desktopApp *DesktopApp) *mygoShell {
 
 func (s *mygoShell) setup() {
 	dataDir := s.desktopApp.Config().DataDir
-	workbench.SetSidebarCollapsed(initialWorkbenchCollapsed(dataDir))
-	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile))
+	initialState := initialWorkbenchState(dataDir)
+	workbench.SetSidebarCollapsed(initialState.SidebarCollapsed)
+	workbench.SetThemePreference(initialState.ThemeDark)
+	saver := newWorkbenchStateSaver(filepath.Join(dataDir, workbenchStateFile), initialState)
 	s.markRead = newMarkReadTracker()
 	history := newChatHistory(store.Default(), s.desktopApp.ListMessageHistory, s.desktopApp.ListMessageHistoryEndingAt)
 	searcher := newChatSearcher(300 * time.Millisecond)
 	workbench.SetHooks(workbench.Hooks{
-		OnSidebarToggled: saver.Save,
+		OnSidebarToggled: saver.SaveSidebar,
+		OnThemeToggled:   saver.SaveTheme,
 		OnSelectConversation: func(conversationID string) {
 			selectConversation(store.Default(), s.markRead, s.desktopApp.MarkConversationRead, conversationID)
 			history.Open(conversationID)
@@ -349,6 +355,9 @@ func (s *mygoShell) setup() {
 		MinHeight: 720,
 		Content:   ui.View(workbench.View),
 	})
+	if err := s.win.SetIcon(appIconPNG); err != nil {
+		log.Printf("set window icon: %v", err)
+	}
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		if s.quitting.Load() {
 			return

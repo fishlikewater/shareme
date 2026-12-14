@@ -257,6 +257,7 @@ func settingsPanel(st *store.Store) {
 						return settingsCommandError.Get()
 					}).Style(s.FontSize(11), s.TextColor(errorColor))
 					generalSettingsCard()
+					themeCard()
 					updateCard()
 					issuesCard(st)
 				})
@@ -266,7 +267,7 @@ func settingsPanel(st *store.Store) {
 func generalSettingsCard() {
 	ui.Column().
 		Label("常规设置卡片").
-		Style(append(cardAttrs(), s.Width(560), s.Gap(10), s.Padding(18))...).
+		Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Text("常规设置").
 				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
@@ -325,6 +326,84 @@ func generalSettingsCard() {
 			ui.Text(func() string {
 				return settingsError.Get()
 			}).Style(s.FontSize(10), s.TextColor(errorColor))
+		})
+}
+
+// themeCard 对齐 v3 外观设置卡：浅色/深色两个带预览色块的选项，
+// 切换立即生效并交给壳持久化。
+func themeCard() {
+	ui.Column().
+		Label("外观设置卡片").
+		Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(10), s.Padding(18))...).
+		Children(func() {
+			ui.Text("外观").
+				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
+			ui.Text("选择浅色或深色主题，切换后立即生效并记住偏好。").
+				Style(s.FontSize(12), s.TextColor(mutedColor))
+			ui.Row().
+				Style(s.Gap(12)).
+				Children(func() {
+					themeOption(false, "浅色")
+					themeOption(true, "深色")
+				})
+		})
+}
+
+// themeOption 绘制主题选项：激活态 teal 边 + teal-soft 底 + teal-strong 字，
+// 悬停转 teal 边（v3 .ms-theme-option）。
+func themeOption(dark bool, label string) {
+	active := func() bool { return themeDark.Get() == dark }
+	ui.ButtonBase().
+		Label(label+"主题").
+		OnClick(func() { selectTheme(dark) }).
+		Style(
+			s.PaddingX(14), s.PaddingY(10), s.Radius(10),
+			s.Gap(10), s.Align(s.Center),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color {
+				if active() {
+					return tealColor
+				}
+				return borderStrong
+			}),
+			s.Background(func() s.Color {
+				if active() {
+					return tealSoftBg
+				}
+				return fileCardBg
+			}),
+			s.Hover(s.BorderColor(tealColor)),
+		).
+		Children(func() {
+			themePreview(dark)
+			ui.Text(label).Style(
+				s.FontSize(13),
+				s.TextColor(func() s.Color {
+					if active() {
+						return tealStrong
+					}
+					return textColor
+				}),
+			)
+		})
+}
+
+// themePreview 绘制 34×24 主题预览块（两条横杠示意内容行）。
+func themePreview(dark bool) {
+	bg, bar := themePreviewLightBg, themePreviewLightBar
+	if dark {
+		bg, bar = themePreviewDarkBg, themePreviewDarkBar
+	}
+	ui.Column().
+		Style(
+			s.Width(34), s.Height(24), s.Padding(4), s.Radius(6),
+			s.BorderWidth(1), s.BorderColor(borderStrong),
+			s.Background(bg),
+			s.Justify(s.SpaceBetween),
+		).
+		Children(func() {
+			ui.Box().Style(s.Height(5), s.Radius(3), s.Background(bar))
+			ui.Box().Style(s.Height(5), s.Radius(3), s.Background(bar))
 		})
 }
 
@@ -389,7 +468,7 @@ func updateShowReleaseLink() bool {
 func updateCard() {
 	ui.Column().
 		Label("软件更新卡片").
-		Style(append(cardAttrs(), s.Width(560), s.Gap(10), s.Padding(18))...).
+		Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(10), s.Padding(18))...).
 		Children(func() {
 			ui.Text("软件更新").
 				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))
@@ -558,7 +637,7 @@ func issuesCard(st *store.Store) {
 	}, func(model issuesCardModel) {
 		ui.Column().
 			Label("网络提示卡片").
-			Style(append(cardAttrs(), s.Width(560), s.Gap(6), s.Padding(18))...).
+			Style(append(cardAttrs(), s.Width(s.Fill), s.Gap(6), s.Padding(18))...).
 			Children(func() {
 				ui.Text("网络提示").
 					Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(secondaryColor))

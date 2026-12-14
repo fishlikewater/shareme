@@ -81,6 +81,25 @@ func TestPaletteColorsFollowTheme(t *testing.T) {
 	}
 }
 
+// TestThemePreviewColorsAreFixed 外观卡预览色为固定色，不随窗口主题变化。
+func TestThemePreviewColorsAreFixed(t *testing.T) {
+	fixed := []struct {
+		name string
+		got  s.Color
+		want s.Color
+	}{
+		{"themePreviewLightBg", themePreviewLightBg, s.Hex("#f5f5f5")},
+		{"themePreviewLightBar", themePreviewLightBar, s.Hex("#d8dadd")},
+		{"themePreviewDarkBg", themePreviewDarkBg, s.Hex("#141618")},
+		{"themePreviewDarkBar", themePreviewDarkBar, s.Hex("#3a3f47")},
+	}
+	for _, tc := range fixed {
+		if tc.got != tc.want {
+			t.Fatalf("%s = %+v, want %+v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
 // TestBubbleSemanticsSplitFromAccent 出站气泡文字必须独立于 onAccent：
 // onAccent 深色为强调色上的深墨字，落在深色气泡上不可读。
 func TestBubbleSemanticsSplitFromAccent(t *testing.T) {
@@ -120,11 +139,8 @@ func TestWorkbenchSourcesUseThemedPalette(t *testing.T) {
 			}
 			continue
 		}
-		if n := strings.Count(src, "s.RGB("); n > 0 {
-			t.Fatalf("%s has %d bare s.RGB literal(s); define them in theme_palette.go", name, n)
-		}
-		if rgba, transparent := strings.Count(src, "s.RGBA("), strings.Count(src, "s.RGBA(0, 0, 0, 0)"); rgba != transparent {
-			t.Fatalf("%s has %d bare s.RGBA literal(s) beyond transparent placeholders", name, rgba-transparent)
+		if n := strings.Count(src, "s.RGB(") + strings.Count(src, "s.RGBA(") - strings.Count(src, "s.RGBA(0, 0, 0, 0)") + strings.Count(src, "s.Hex("); n > 0 {
+			t.Fatalf("%s has %d bare color literal(s); define them in theme_palette.go", name, n)
 		}
 	}
 }

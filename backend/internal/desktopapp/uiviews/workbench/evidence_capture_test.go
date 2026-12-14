@@ -24,7 +24,7 @@ func TestCaptureEvidence(t *testing.T) {
 	if dir == "" {
 		t.Fatal("CWF_CAPTURE_DIR not set")
 	}
-	captureWith := func(name string, sn appruntime.BootstrapSnapshot, dark bool, prepare func(st *store.Store)) {
+	captureWith := func(name string, sn appruntime.BootstrapSnapshot, dark bool, prepare func(st *store.Store), after func(tester *ui.Tester)) {
 		st := resetWorkbench(t, sn)
 		if prepare != nil {
 			prepare(st)
@@ -32,7 +32,10 @@ func TestCaptureEvidence(t *testing.T) {
 		tester := ui.NewTesterWith(View, 1280, 800, ui.TesterOptions{Dark: dark})
 		defer tester.Close()
 		tester.Frame()
-		// 推进时间让浮层淡入过渡走完，截图才反映稳定态。
+		if after != nil {
+			after(tester)
+		}
+		// 推进时间让浮层淡入与悬停态走完，截图才反映稳定态。
 		tester.Advance(400 * time.Millisecond)
 		tester.Frame()
 		f, err := os.Create(filepath.Join(dir, name))
@@ -45,19 +48,26 @@ func TestCaptureEvidence(t *testing.T) {
 		}
 	}
 	capture := func(name string, sn appruntime.BootstrapSnapshot, prepare func(st *store.Store)) {
-		captureWith(name, sn, false, prepare)
+		captureWith(name, sn, false, prepare, nil)
+	}
+	click := func(label string) func(tester *ui.Tester) {
+		return func(tester *ui.Tester) {
+			if err := tester.Click(label); err != nil {
+				t.Fatalf("open %q: %v", label, err)
+			}
+		}
 	}
 	capture("shell_expanded.png", snapshotWithUnread(0), nil)
 	capture("shell_unread.png", snapshotWithUnread(120), nil)
 	capture("shell_empty.png", appruntime.BootstrapSnapshot{}, nil)
-	captureWith("shell_dark.png", snapshotWithUnread(3), true, nil)
-	capture("sessions_menu.png", snapshotWithUnread(3), func(*store.Store) {
-		openSessionMenu("c1")
-	})
-	capture("devices_menu.png", deviceSnapshot(), func(*store.Store) {
+	// 深色截图走应用主题偏好（v3 语义：偏好覆盖系统外观）。
+	captureWith("shell_dark.png", snapshotWithUnread(3), false, func(*store.Store) {
+		SetThemePreference(true)
+	}, nil)
+	captureWith("sessions_context_menu.png", snapshotWithUnread(3), false, nil, click("小鱼的工作站 操作"))
+	captureWith("devices_context_menu.png", deviceSnapshot(), false, func(*store.Store) {
 		SetActiveView(ViewDevices)
-		openDeviceMenu("peer-3")
-	})
+	}, click("老板 操作"))
 	capture("devices_view.png", deviceSnapshot(), func(*store.Store) {
 		SetActiveView(ViewDevices)
 		activeDeviceID.Set("peer-1")
@@ -71,14 +81,26 @@ func TestCaptureEvidence(t *testing.T) {
 		NotifyAppInfo("1.0.0")
 		NotifyUpdateStatus(idleUpdateStatus())
 	})
+	captureWith("settings_theme_dark.png", chatSnapshot(), false, func(*store.Store) {
+		SetActiveView(ViewSettings)
+		NotifySettingsLoaded(defaultSettings(), nil)
+		NotifyAppInfo("1.0.0")
+		NotifyUpdateStatus(idleUpdateStatus())
+	}, click("深色主题"))
 	openChat := func(st *store.Store) {
 		SetSelectedConversationID("conv-a")
 		openChatWindow(st, "conv-a", false)
 	}
 	capture("chat_header.png", chatSnapshot(), openChat)
-	capture("chat_attach_menu.png", chatSnapshot(), func(st *store.Store) {
+	captureWith("chat_attach_popover.png", chatSnapshot(), false, func(st *store.Store) {
 		openChat(st)
-		attachMenuOpen.Set(true)
+	}, click("更多发送方式"))
+	captureWith("chat_bubble_actions_hover.png", chatSnapshot(), false, func(st *store.Store) {
+		openChat(st)
+	}, func(tester *ui.Tester) {
+		if err := tester.Hover("消息正文 m1"); err != nil {
+			t.Fatalf("hover bubble: %v", err)
+		}
 	})
 	capture("chat_pending_file.png", chatSnapshot(), func(st *store.Store) {
 		openChat(st)

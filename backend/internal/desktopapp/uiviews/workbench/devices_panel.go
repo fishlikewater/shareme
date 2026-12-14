@@ -18,8 +18,6 @@ var (
 	pairingPeerID = ui.NewSignal("")
 	// deviceCommandError 展示跨视图设备命令失败（配对/删除/新建会话等）。
 	deviceCommandError = ui.NewSignal("")
-	// deviceMenuOpenID 是展开了「···」操作的设备 ID（同时最多一个）。
-	deviceMenuOpenID = ui.NewSignal("")
 )
 
 func currentTrustedDevices(st *store.Store) []DeviceItem {
@@ -32,7 +30,6 @@ func resetDeviceAssistState() {
 	activeDeviceID.Set("")
 	pairingPeerID.Set("")
 	deviceCommandError.Set("")
-	deviceMenuOpenID.Set("")
 	deletePeerBusy.Set(false)
 	addAddressDraft.Set("")
 	addBusy.Set(false)
@@ -151,13 +148,9 @@ func devicesPanel() {
 
 func deviceRow(item DeviceItem) {
 	st := store.Default()
-	menuOpen := func() bool { return deviceMenuOpenID.Get() == item.DeviceID }
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
-		ContextMenu(func(*ui.Menu) {
-			// 对齐 v3：右键行直接展开行内操作菜单（空菜单不弹原生层）。
-			openDeviceMenu(item.DeviceID)
-		}).
+		PopoverMenu(func(m *ui.Menu) { buildDeviceMenu(m, item) }).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
@@ -165,7 +158,6 @@ func deviceRow(item DeviceItem) {
 					ui.ButtonBase().
 						Label(fmt.Sprintf("%s，已配对，%d 个会话", item.DisplayName, item.SessionCount)).
 						OnClick(func() {
-							deviceMenuOpenID.Set("")
 							activeDeviceID.Set(item.DeviceID)
 						}).
 						Style(
@@ -199,58 +191,43 @@ func deviceRow(item DeviceItem) {
 									deviceRowBottom(item)
 								})
 						})
-					deviceMenuToggle(item, menuOpen)
+					deviceMenuToggle(item)
 				})
-			ui.Show(menuOpen, func() {
-				ui.Row().
-					Style(s.Width(s.Fill), s.Gap(6), s.PaddingX(8)).
-					Children(func() {
-						sessionMenuButton("备注", secondaryColor, func() {
-							deviceMenuOpenID.Set("")
-							openPeerRenameForDevice(item.DeviceID)
-						})
-						pinLabel := "置顶"
-						if item.Pinned {
-							pinLabel = "取消置顶"
-						}
-						sessionMenuButton(pinLabel, secondaryColor, func() {
-							deviceMenuOpenID.Set("")
-							togglePeerPinned(item)
-						})
-						sessionMenuButton("删除设备", errorColor, func() {
-							deviceMenuOpenID.Set("")
-							openDeletePeerForDevice(item.DeviceID)
-						})
-					})
-			})
 		})
 }
 
-// openDeviceMenu 展开指定设备的行内操作菜单（右键与「···」共用入口）。
-func openDeviceMenu(deviceID string) {
-	deviceMenuOpenID.Set(deviceID)
+// buildDeviceMenu 填充设备行浮层菜单（右键与「···」共用）。
+func buildDeviceMenu(m *ui.Menu, item DeviceItem) {
+	m.Style(menuPanelAttrs()...)
+	m.ItemStyle(menuItemAttrs()...)
+	m.Item("备注").OnClick(func() {
+		openPeerRenameForDevice(item.DeviceID)
+	})
+	pinLabel := "置顶"
+	if item.Pinned {
+		pinLabel = "取消置顶"
+	}
+	m.Item(pinLabel).Checked(item.Pinned).OnClick(func() {
+		togglePeerPinned(item)
+	})
+	m.Item("删除设备").Danger().OnClick(func() {
+		openDeletePeerForDevice(item.DeviceID)
+	})
 }
 
-// deviceMenuToggle 绘制行尾「···」按钮，a11y 名对齐 v3「{设备名} 操作」。
-func deviceMenuToggle(item DeviceItem, menuOpen func() bool) {
+// deviceMenuToggle 绘制行尾「···」按钮：点击弹出行浮层菜单，
+// a11y 名对齐 v3「{设备名} 操作」。
+func deviceMenuToggle(item DeviceItem) {
 	ui.ButtonBase().
 		Label(item.DisplayName+" 操作").
 		Style(
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
-			s.Background(func() s.Color {
-				if menuOpen() {
-					return navActiveBg
-				}
-				return s.RGBA(0, 0, 0, 0)
-			}),
+			rowHoverAttr(),
 		).
-		OnClick(func() {
-			if menuOpen() {
-				deviceMenuOpenID.Set("")
-				return
-			}
-			openDeviceMenu(item.DeviceID)
-		}).
+		PopoverMenuButton(
+			func(m *ui.Menu) { buildDeviceMenu(m, item) },
+			ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}},
+		).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(mutedColor))
 		})

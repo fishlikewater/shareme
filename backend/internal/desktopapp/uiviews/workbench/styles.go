@@ -218,3 +218,19 @@ func toastAttrs() []s.Attr {
 		s.Align(s.Center),
 	}
 }
+
+// menuPanelAttrs 对齐 v3 浮层菜单面板：surface 底、12 圆角、1px 边框、
+// raised 阴影，最小宽度保证短菜单不塌缩。
+func menuPanelAttrs() []s.Attr {
+	return []s.Attr{
+		s.MinWidth(160), s.Radius(radiusBubble),
+		s.BorderWidth(1), s.BorderColor(borderColor),
+		s.Background(fileCardBg),
+		shadowRaisedAttr(),
+	}
+}
+
+// menuItemAttrs 对齐 v3 菜单项行：8/12 内边、6 圆角（悬停高亮由引擎主题提供）。
+func menuItemAttrs() []s.Attr {
+	return []s.Attr{s.PaddingX(12), s.PaddingY(8), s.Radius(6)}
+}

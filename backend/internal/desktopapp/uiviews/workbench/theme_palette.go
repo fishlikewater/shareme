@@ -71,6 +71,14 @@ var (
 	progressBarBg   = s.LightDark(s.RGB(15, 118, 110), s.RGB(52, 179, 166))
 )
 
+// 外观卡主题预览：固定色（浅/深预览不随窗口主题反色，对齐 v3 预览块）。
+var (
+	themePreviewLightBg  = s.Hex("#f5f5f5")
+	themePreviewLightBar = s.Hex("#d8dadd")
+	themePreviewDarkBg   = s.Hex("#141618")
+	themePreviewDarkBar  = s.Hex("#3a3f47")
+)
+
 // 消息气泡：对齐 v3 — 浅色出站为浅青底深字（--ms-bubble-outgoing
 // #d9f4ec）、深色为深青底浅字；文字与强调按钮 onAccent 分离。
 var (

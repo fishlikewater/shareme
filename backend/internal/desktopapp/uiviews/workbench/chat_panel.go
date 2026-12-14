@@ -160,13 +160,15 @@ func chatPanel() {
 	imageViewerDialog()
 }
 
-// chatHeader 对齐 v3 .ms-chat-header：surface 底、底边框、38px 软底头像、
-// 17px 标题与 12px 副文案，右侧图标动作。
+// chatHeader 单行状态栏（用户反馈：原 v3 两行大头部占位过宽）：
+// 28px 软底头像 + 名称/徽标/设备名同行内联，设备名与会话名重复时省略；
+// 右侧搜索/批量图标动作不变。
 func chatHeader(st *store.Store) {
 	ui.Row().
+		Label("聊天头部").
 		Style(
-			s.Width(s.Fill), s.Gap(10), s.Align(s.Center),
-			s.PaddingX(20), s.PaddingY(14),
+			s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
+			s.PaddingX(16), s.PaddingY(5),
 			s.Background(fileCardBg),
 			s.BorderColor(borderColor),
 			s.BorderWidth(s.Edges{Bottom: 1}),
@@ -175,7 +177,7 @@ func chatHeader(st *store.Store) {
 			ui.Box().
 				Label("会话头像").
 				Style(
-					s.Width(38), s.Height(38), s.Radius(radiusRow),
+					s.Width(28), s.Height(28), s.Radius(radiusControl),
 					s.Background(avatarSoftBg),
 					s.Align(s.Center), s.Justify(s.Center),
 				).
@@ -184,8 +186,8 @@ func chatHeader(st *store.Store) {
 						st.Version().Get()
 						return buildShortName(selectedSessionLabel(st.Snapshot()))
 					}).Style(
-						s.Width(38), s.MaxLines(1), s.TextAlign(s.Center),
-						s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tealStrong),
+						s.Width(28), s.MaxLines(1), s.TextAlign(s.Center),
+						s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tealStrong),
 					)
 					ui.Box().
 						Style(
@@ -199,42 +201,44 @@ func chatHeader(st *store.Store) {
 							}),
 						)
 				})
-			ui.Column().
-				Style(s.Grow(1), s.Gap(2)).
-				Children(func() {
-					ui.Row().
-						Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
-						Children(func() {
-							ui.Text(func() string {
-								st.Version().Get()
-								return selectedSessionLabel(st.Snapshot())
-							}).Style(s.FontSize(17), s.TextColor(textColor), s.MaxLines(1))
-							peerBadge(func() bool {
-								st.Version().Get()
-								trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
-								return ok && trusted
-							}, "已信任", badgeOK)
-							peerBadge(func() bool {
-								st.Version().Get()
-								trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
-								return ok && !trusted
-							}, "未信任", badgeWarn)
-							peerBadge(func() bool {
-								st.Version().Get()
-								_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
-								return ok && reachable
-							}, "可连接", badgeNeutral)
-							peerBadge(func() bool {
-								st.Version().Get()
-								_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
-								return ok && !reachable
-							}, "连接受限", badgeWarn)
-						})
-					ui.Text(func() string {
-						st.Version().Get()
-						return selectedPeerSubtitle(st.Snapshot())
-					}).Style(s.FontSize(12), s.TextColor(mutedColor), s.MaxLines(1))
-				})
+			ui.Text(func() string {
+				st.Version().Get()
+				return selectedSessionLabel(st.Snapshot())
+			}).Style(
+				s.FontSize(15), s.TextColor(textColor), s.MaxLines(1),
+				s.MaxWidth(s.Percent(40)),
+			)
+			peerBadge(func() bool {
+				st.Version().Get()
+				trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+				return ok && trusted
+			}, "已信任", badgeOK)
+			peerBadge(func() bool {
+				st.Version().Get()
+				trusted, _, ok := selectedPeerBadgeInfo(st.Snapshot())
+				return ok && !trusted
+			}, "未信任", badgeWarn)
+			peerBadge(func() bool {
+				st.Version().Get()
+				_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+				return ok && reachable
+			}, "可连接", badgeNeutral)
+			peerBadge(func() bool {
+				st.Version().Get()
+				_, reachable, ok := selectedPeerBadgeInfo(st.Snapshot())
+				return ok && !reachable
+			}, "连接受限", badgeWarn)
+			ui.Show(func() bool {
+				st.Version().Get()
+				subtitle := selectedPeerSubtitle(st.Snapshot())
+				return subtitle != "" && subtitle != selectedSessionLabel(st.Snapshot())
+			}, func() {
+				ui.Text(func() string {
+					st.Version().Get()
+					return selectedPeerSubtitle(st.Snapshot())
+				}).Style(s.FontSize(12), s.TextColor(mutedColor), s.MaxLines(1))
+			})
+			ui.Box().Style(s.Grow(1))
 			ui.Row().
 				Style(s.Gap(10), s.Align(s.Center)).
 				Children(func() {
@@ -545,7 +549,6 @@ func chatComposer() {
 		).
 		Children(func() {
 			ui.Show(func() bool { return pendingLocalFile.Get().LocalFileID != "" }, pendingFileCard)
-			ui.Show(func() bool { return attachMenuOpen.Get() }, attachMenu)
 			ui.Row().
 				Style(s.Width(s.Fill), s.Align(s.End), s.Gap(8)).
 				OnFileDrop(handleComposerFileDrop).
@@ -580,11 +583,12 @@ func chatComposer() {
 }
 
 // attachToggle 绘制「+」发送方式入口，a11y 名对齐 v3 更多发送方式；
-// 36×36 圆形、strong 边框、悬停底色（v3 .ms-chat-composer__attach）。
+// 36×36 圆形、strong 边框、悬停底色，点击弹出「+」上方的浮层菜单
+// （v3 .ms-chat-composer__attach + .ms-attach-menu）。
 func attachToggle() {
 	ui.ButtonBase().
 		Label("更多发送方式").
-		AccessDisabled(fileSendBusy).
+		Disabled(fileSendBusy).
 		Style(
 			s.Width(inputHeight), s.Height(inputHeight), s.Radius(999),
 			s.BorderWidth(1), s.BorderColor(borderStrong),
@@ -597,43 +601,25 @@ func attachToggle() {
 			rowHoverAttr(),
 			s.Align(s.Center), s.Justify(s.Center),
 		).
-		// 文件选择/发送期间入口不可用：AccessDisabled 仅是 a11y 语义，
-		// 指针点击仍会到达 OnClick，故在此显式忽略忙碌期点击。
-		OnClick(func() {
-			if fileSendBusy.Get() {
-				return
-			}
-			attachMenuOpen.Set(!attachMenuOpen.Get())
+		PopoverMenuButton(buildAttachMenu, ui.PopoverMenuButtonOptions{
+			Placement: ui.Placement{Side: ui.SideTop, Offset: 4},
+			Open:      attachMenuOpen,
+			Panel:     s.Of(menuPanelAttrs()...),
+			Item:      s.Of(menuItemAttrs()...),
 		}).
 		Children(func() {
 			ui.Text("+").Style(s.FontSize(16), s.TextColor(secondaryColor))
 		})
 }
 
-// attachMenu 对齐 v3 附件菜单：选择文件（普通）与极速发送大文件。
-func attachMenu() {
-	ui.Column().
-		Label("附件菜单").
-		Style(
-			s.Width(180), s.Gap(2), s.Padding(6), s.Radius(radiusRow),
-			s.Background(fileCardBg),
-			s.BorderWidth(1), s.BorderColor(borderColor),
-			shadowRaisedAttr(),
-		).
-		Children(func() {
-			attachMenuItem("选择文件", pickFileToSend)
-			attachMenuItem("极速发送大文件", pickAcceleratedFile)
-		})
-}
-
-func attachMenuItem(label string, action func()) {
-	ui.ButtonBase().
-		AccessDisabled(fileSendBusy).
-		Style(s.Width(s.Fill), s.PaddingX(12), s.PaddingY(9), s.Radius(6), rowHoverAttr()).
-		OnClick(action).
-		Children(func() {
-			ui.Text(label).Style(s.FontSize(13), s.TextColor(textColor))
-		})
+// buildAttachMenu 填充附件浮层菜单：选择文件（普通）与极速发送大文件，
+// 发送忙碌期两项禁用（对齐 v3 attachBusy）。
+func buildAttachMenu(m *ui.Menu) {
+	m.Style(menuPanelAttrs()...)
+	m.ItemStyle(menuItemAttrs()...)
+	busy := fileSendBusy.Peek()
+	m.Item("选择文件").Disabled(busy).OnClick(pickFileToSend)
+	m.Item("极速发送大文件").Disabled(busy).OnClick(pickAcceleratedFile)
 }
 
 // pendingFileCard 对齐 v3 待发送附件条：文件名、大小、极速条件与发送/取消。
@@ -956,6 +942,7 @@ func fileMessageCard(message ChatMessage) {
 				chatSelectToggle(message)
 			})
 			ui.Column().
+				Group().
 				Style(s.Width(340), s.Gap(4),
 					s.PaddingX(12), s.PaddingY(8), s.Radius(10),
 					s.BorderWidth(highlightBorderWidth(message.Highlighted)),
@@ -970,15 +957,13 @@ func fileMessageCard(message ChatMessage) {
 								Style(s.FontSize(9), s.TextColor(mutedColor))
 							ui.Box().Style(s.Grow(1))
 							ui.Show(func() bool { return !selectionMode.Get() }, func() {
-								ui.ButtonBase().
-									OnClick(func() { deleteMessage(message) }).
-									Children(func() {
-										label := "删除"
-										if fileRemoved {
-											label = "清除"
-										}
-										ui.Text(label).Style(s.FontSize(9), s.TextColor(secondaryColor))
-									})
+								label := "删除文件消息"
+								if fileRemoved {
+									label = "清除缺失文件"
+								}
+								iconActionButton(label, func() { deleteMessage(message) }, func() {
+									drawTrashIcon(mutedColor)
+								})
 							})
 							ui.Text(FormatChatTime(message.CreatedAt)).
 								Style(s.FontSize(9), s.TextColor(mutedColor))
@@ -1064,81 +1049,171 @@ func chatBubbleRow(message ChatMessage) {
 			})
 			ui.Column().
 				Label("消息气泡 "+message.MessageID).
-				Style(s.Gap(4), s.MaxWidth(s.Percent(68)),
-					s.PaddingX(13), s.PaddingY(9), s.Radius(radiusBubble),
-					s.BorderWidth(1),
-					s.BorderColor(func() s.Color {
-						if message.Highlighted {
-							return highlightBorderColor(outgoing)
-						}
-						if outgoing {
-							return s.RGBA(0, 0, 0, 0)
-						}
-						return borderColor
-					}),
-					s.Shadow(func() s.BoxShadow {
-						if outgoing {
-							return s.BoxShadow{}
-						}
-						return s.BoxShadow{Y: 1, Blur: 2, Color: shadowSoftColor}
-					}),
-					s.Background(func() s.Color {
-						if outgoing {
-							return bubbleOutgoingBg
-						}
-						return bubbleIncomingBg
-					}),
-				).
+				Group().
+				Style(s.Gap(4), s.MaxWidth(s.Percent(68))).
 				Children(func() {
-					ui.Text(chatMessageLabel(message)).
-						Label("消息正文 "+message.MessageID).
-						Style(s.FontSize(14), s.TextColor(func() s.Color {
-							if outgoing {
-								return bubbleOutgoingText
-							}
-							return textColor
-						}))
-					ui.Text(func() string {
-						meta := FormatChatTime(message.CreatedAt)
-						if outgoing {
-							if state := formatMessageState(message.Status); state != "" {
-								meta = meta + " · " + state
-							}
-						}
-						return meta
-					}).Style(s.FontSize(11), s.TextColor(func() s.Color {
-						if outgoing {
-							return bubbleOutgoingMeta
-						}
-						return mutedColor
-					}))
-					ui.Show(func() bool { return !selectionMode.Get() }, func() {
-						bubbleActions(message, outgoing)
-					})
+					chatBubbleBody(message, outgoing)
+					chatBubbleFoot(message, outgoing)
 				})
 		})
 }
 
-// bubbleActions 文本气泡脚部操作行：可选「已复制」提示 + 复制/删除。
-func bubbleActions(message ChatMessage, outgoing bool) {
+// chatBubbleBody 绘制气泡本体（仅正文；时间与操作在气泡下方 foot 行）。
+func chatBubbleBody(message ChatMessage, outgoing bool) {
+	ui.Box().
+		Label("气泡背景 "+message.MessageID).
+		Style(
+			s.PaddingX(13), s.PaddingY(9), s.Radius(radiusBubble),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color {
+				if message.Highlighted {
+					return highlightBorderColor(outgoing)
+				}
+				if outgoing {
+					return s.RGBA(0, 0, 0, 0)
+				}
+				return borderColor
+			}),
+			s.Shadow(func() s.BoxShadow {
+				if outgoing {
+					return s.BoxShadow{}
+				}
+				return s.BoxShadow{Y: 1, Blur: 2, Color: shadowSoftColor}
+			}),
+			s.Background(func() s.Color {
+				if outgoing {
+					return bubbleOutgoingBg
+				}
+				return bubbleIncomingBg
+			}),
+		).
+		Children(func() {
+			ui.Text(chatMessageLabel(message)).
+				Label("消息正文 "+message.MessageID).
+				Style(s.FontSize(14), s.TextColor(func() s.Color {
+					if outgoing {
+						return bubbleOutgoingText
+					}
+					return textColor
+				}))
+		})
+}
+
+// chatBubbleFoot 绘制气泡下方 foot 行：时间/状态与操作组，出站反排
+// （时间靠右、操作靠左，对齐 v3 .ms-message-foot）。
+func chatBubbleFoot(message ChatMessage, outgoing bool) {
 	ui.Row().
-		Style(s.Align(s.Center), s.Gap(10)).
+		Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.PaddingX(2),
+			s.Reverse(outgoing),
+		).
+		Children(func() {
+			ui.Text(func() string {
+				meta := FormatChatTime(message.CreatedAt)
+				if outgoing {
+					if state := formatMessageState(message.Status); state != "" {
+						meta = meta + " · " + state
+					}
+				}
+				return meta
+			}).Style(s.FontSize(11), s.TextColor(func() s.Color {
+				if outgoing {
+					return bubbleOutgoingMeta
+				}
+				return mutedColor
+			}))
+			ui.Show(func() bool { return !selectionMode.Get() }, func() {
+				bubbleActions(message, outgoing)
+			})
+		})
+}
+
+// bubbleActions 绘制气泡操作：常显「已复制」提示 + 悬停显示的复制/删除
+// 图标按钮（v3 .ms-message-actions、.ms-icon-button）。
+func bubbleActions(message ChatMessage, outgoing bool) {
+	color := bubbleActionColor(outgoing)
+	ui.Row().
+		Style(s.Align(s.Center), s.Gap(2)).
 		Children(func() {
 			ui.Show(func() bool {
 				store.Default().Version().Get()
 				return copiedTipVisible(message.MessageID)
 			}, func() {
-				ui.Text("已复制").Style(s.FontSize(9), s.TextColor(bubbleActionColor(outgoing)))
+				ui.Text("已复制").Style(s.FontSize(11), s.TextColor(color))
 			})
-			ui.ButtonBase().
-				OnClick(func() { copyMessageBody(message) }).
-				Children(func() {
-					ui.Text("复制").Style(s.FontSize(9), s.TextColor(bubbleActionColor(outgoing)))
-				})
-			ui.ButtonBase().
-				OnClick(func() { deleteMessage(message) }).
-				Children(func() {
-					ui.Text("删除").Style(s.FontSize(9), s.TextColor(bubbleActionColor(outgoing)))
-				})
+			iconActionButton("复制消息文本", func() { copyMessageBody(message) }, func() {
+				drawCopyIcon(color)
+			})
+			iconActionButton("删除消息", func() { deleteMessage(message) }, func() {
+				drawTrashIcon(color)
+			})
+		})
+}
+
+// iconActionButton 绘制 28×28 图标操作按钮：默认隐形，悬停消息卡（Group）
+// 时显示，按钮自身悬停有底色反馈。
+func iconActionButton(label string, onClick func(), draw func()) {
+	ui.ButtonBase().
+		Label(label).
+		OnClick(onClick).
+		Style(
+			s.Width(28), s.Height(28), s.Radius(6),
+			s.Background(s.RGBA(0, 0, 0, 0)),
+			s.Opacity(0),
+			s.GroupHover(s.Opacity(1)),
+			s.Hover(s.Background(hoverBg)),
+			s.Align(s.Center), s.Justify(s.Center),
+		).
+		Children(draw)
+}
+
+// drawCopyIcon 自绘复制图标：两张错位圆角矩形描边（对齐 v3 svg）。
+func drawCopyIcon(color s.Color) {
+	ui.Box().
+		Style(s.Width(16), s.Height(16)).
+		Children(func() {
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(6), s.Top(1),
+					s.Width(8), s.Height(8), s.Radius(2),
+					s.BorderWidth(1.4), s.BorderColor(color),
+				)
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(2), s.Top(5),
+					s.Width(8), s.Height(8), s.Radius(2),
+					s.BorderWidth(1.4), s.BorderColor(color),
+				)
+		})
+}
+
+// drawTrashIcon 自绘垃圾桶图标：盖线 + 提手 + 桶身（对齐 v3 svg）。
+func drawTrashIcon(color s.Color) {
+	ui.Box().
+		Style(s.Width(16), s.Height(16)).
+		Children(func() {
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(2), s.Top(4),
+					s.Width(12), s.Height(1.4), s.Radius(1),
+					s.Background(color),
+				)
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(6), s.Top(2),
+					s.Width(4), s.Height(3), s.Radius(1),
+					s.BorderWidth(1.2), s.BorderColor(color),
+				)
+			ui.Box().
+				Style(
+					s.Attach(s.AnchorTopLeft, s.AnchorTopLeft),
+					s.Left(3.5), s.Top(6),
+					s.Width(9), s.Height(9), s.Radius(1.5),
+					s.BorderWidth(1.2), s.BorderColor(color),
+				)
 		})
 }

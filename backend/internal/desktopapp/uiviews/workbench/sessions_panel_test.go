@@ -214,59 +214,96 @@ func setupSessionsView(t *testing.T) *ui.Tester {
 	return tester
 }
 
-func TestSessionRowContextMenuOpensInlineMenu(t *testing.T) {
+// assertFloatingMenuGeometry 断言菜单项是浮层形态而非行内文本：
+// 行内展开实现实测 50×13.3（2f64039），高 ≥24、宽 ≥100 会失败。
+func assertFloatingMenuGeometry(t *testing.T, tester *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	item, ok := tester.Find(label)
+	if !ok {
+		t.Fatalf("menu item %q rect missing, texts=%q", label, tester.Texts())
+	}
+	if item.H < 24 {
+		t.Fatalf("menu item %q height = %.1f, want >=24 (floating panel, not inline text)", label, item.H)
+	}
+	if item.W < 100 {
+		t.Fatalf("menu item %q width = %.1f, want >=100 (floating panel, not inline text)", label, item.W)
+	}
+	return item
+}
+
+// assertRowStable 断言打开浮层菜单前后行 Rect 不变（浮层不得推挤布局）。
+func assertRowStable(t *testing.T, tester *ui.Tester, label string, before ui.Rect) {
+	t.Helper()
+	after, ok := tester.Find(label)
+	if !ok || after != before {
+		t.Fatalf("row %q moved when menu opened: %+v -> %+v (ok=%v)", label, before, after, ok)
+	}
+}
+
+func TestSessionRowContextMenuOpensPopover(t *testing.T) {
 	tester := setupSessionsView(t)
 
-	// 真实右键驱动行 Column 的 ContextMenu：菜单打开到被点击的会话行。
+	rowBefore, ok := tester.Find("项目 A")
+	if !ok {
+		t.Fatalf("row rect missing, texts=%q", tester.Texts())
+	}
+	// 真实右键驱动行浮层菜单：菜单项在指针处弹出，而不是行内按钮。
 	if err := tester.RightClick("项目 A"); err != nil {
 		t.Fatalf("right-click row: %v", err)
 	}
 	tester.Frame()
-	if sessionMenuOpenID.Get() != "conv-a" {
-		t.Fatalf("context menu open id = %q, want conv-a", sessionMenuOpenID.Get())
-	}
 	for _, label := range []string{"重命名会话", "删除会话"} {
 		if !hasExactText(tester, label) {
 			t.Fatalf("context menu item %q missing, texts=%q", label, tester.Texts())
 		}
 	}
+	item := assertFloatingMenuGeometry(t, tester, "重命名会话")
+	// 浮层在指针（被点击行带）处弹出；行内展开会把菜单项推到行下方
+	// （2f64039 实测 Y=251.26，行带 199.93..218.60）。
+	if item.Y < rowBefore.Y-8 || item.Y > rowBefore.Y+rowBefore.H+8 {
+		t.Fatalf("menu item Y = %.1f not at clicked row band %.1f..%.1f", item.Y, rowBefore.Y, rowBefore.Y+rowBefore.H)
+	}
+	assertRowStable(t, tester, "项目 A", rowBefore)
 
-	// 右键另一行：菜单移动到该行且只保留一份。
+	// 右键另一行：旧菜单关闭，新菜单只保留一份。
 	if err := tester.RightClick("项目 B"); err != nil {
 		t.Fatalf("right-click second row: %v", err)
 	}
 	tester.Frame()
-	if sessionMenuOpenID.Get() != "conv-b" || exactTextCount(tester, "重命名会话") != 1 {
-		t.Fatalf("context menu must move to conv-b only, open=%q texts=%q", sessionMenuOpenID.Get(), tester.Texts())
+	if exactTextCount(tester, "重命名会话") != 1 {
+		t.Fatalf("context menu must show once, texts=%q", tester.Texts())
 	}
 }
 
-func TestSessionRowMenuExpandsActions(t *testing.T) {
+func TestSessionRowMenuButtonOpensPopover(t *testing.T) {
 	tester := setupSessionsView(t)
 
+	rowBefore, ok := tester.Find("项目 A")
+	if !ok {
+		t.Fatalf("row rect missing, texts=%q", tester.Texts())
+	}
 	if err := tester.Click("项目 A 操作"); err != nil {
 		t.Fatalf("open row menu: %v", err)
 	}
 	tester.Frame()
-	if sessionMenuOpenID.Get() != "conv-a" {
-		t.Fatalf("menu open id = %q, want conv-a", sessionMenuOpenID.Get())
-	}
 	for _, label := range []string{"重命名会话", "删除会话"} {
 		if !hasExactText(tester, label) {
 			t.Fatalf("menu item %q missing, texts=%q", label, tester.Texts())
 		}
 	}
+	assertFloatingMenuGeometry(t, tester, "重命名会话")
+	assertRowStable(t, tester, "项目 A", rowBefore)
 
 	// 再点「···」收起菜单。
 	if err := tester.Click("项目 A 操作"); err != nil {
 		t.Fatalf("close row menu: %v", err)
 	}
 	tester.Frame()
-	if sessionMenuOpenID.Get() != "" || hasExactText(tester, "重命名会话") {
+	if hasExactText(tester, "重命名会话") {
 		t.Fatalf("menu must close on second toggle, texts=%q", tester.Texts())
 	}
 
-	// 展开后点击行主体：选中会话并收起菜单。
+	// 菜单展开时点击行主体：外部点击关闭菜单，行点击选中会话。
 	var selected []string
 	SetHooks(Hooks{OnSelectConversation: func(id string) { selected = append(selected, id) }})
 	defer SetHooks(Hooks{})
@@ -278,11 +315,15 @@ func TestSessionRowMenuExpandsActions(t *testing.T) {
 		t.Fatalf("click row body: %v", err)
 	}
 	tester.Frame()
-	if len(selected) != 1 || selected[0] != "conv-a" || selectedConversationID.Get() != "conv-a" {
-		t.Fatalf("selection = %v, signal = %q", selected, selectedConversationID.Get())
+	if hasExactText(tester, "重命名会话") {
+		t.Fatalf("menu must close when pressing outside, texts=%q", tester.Texts())
 	}
-	if sessionMenuOpenID.Get() != "" || hasExactText(tester, "重命名会话") {
-		t.Fatalf("menu must close when row selected, texts=%q", tester.Texts())
+	if err := tester.Click("项目 A"); err != nil {
+		t.Fatalf("select row body: %v", err)
+	}
+	tester.Frame()
+	if len(selected) == 0 || selected[len(selected)-1] != "conv-a" || selectedConversationID.Get() != "conv-a" {
+		t.Fatalf("selection = %v, signal = %q", selected, selectedConversationID.Get())
 	}
 }
 

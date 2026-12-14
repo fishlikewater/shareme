@@ -31,8 +31,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -Platform w
 ```
 
 ```bash
-# macOS / Linux: build the desktop app
-bash ./scripts/build-desktop.sh darwin/universal
+# macOS / Linux: build the desktop app (macOS uses the host chip: arm64 or amd64)
+bash ./scripts/build-desktop.sh darwin/arm64
+bash ./scripts/build-desktop.sh darwin/amd64
 bash ./scripts/build-desktop.sh linux/amd64
 ```
 

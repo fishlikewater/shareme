@@ -17,7 +17,7 @@ func AssetName(goos, goarch, releaseTag string) (string, error) {
 		}
 	case "darwin":
 		if goarch == "amd64" || goarch == "arm64" {
-			return "shareme-darwin-universal.zip", nil
+			return "shareme-darwin-" + goarch + ".dmg", nil
 		}
 	case "linux":
 		if goarch == "amd64" || goarch == "arm64" {

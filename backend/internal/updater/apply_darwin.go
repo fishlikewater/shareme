@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -105,6 +106,29 @@ func relaunchInstall(a ApplyArgs) error {
 		return nil
 	}
 	return relaunchDirect(a.Target)
+}
+
+// extractDMG 只读挂载发布 dmg，把卷根的 shareme.app 拷入暂存目录，
+// 供后续整包替换；detach 在拷贝完成后执行（含失败路径）。
+func extractDMG(archivePath, destination string) error {
+	mountPoint := filepath.Join(destination, ".dmg-mount")
+	if err := os.MkdirAll(mountPoint, 0o755); err != nil {
+		return fmt.Errorf("创建 dmg 挂载点失败: %w", err)
+	}
+	out, err := exec.Command("hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen",
+		"-mountpoint", mountPoint, archivePath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("挂载 dmg 失败: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	defer exec.Command("hdiutil", "detach", mountPoint, "-quiet").Run()
+	source := filepath.Join(mountPoint, "shareme.app")
+	if info, err := os.Stat(source); err != nil || !info.IsDir() {
+		return errors.New("更新包中缺少 shareme.app")
+	}
+	if err := copyDir(source, filepath.Join(destination, "shareme.app")); err != nil {
+		return fmt.Errorf("复制新版本失败: %w", err)
+	}
+	return nil
 }
 
 func copyDir(source, destination string) error {

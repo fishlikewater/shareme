@@ -183,7 +183,7 @@ func TestClientLatestViaRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SelectAsset(darwin) error = %v", err)
 	}
-	if darwinAsset.Name != "shareme-darwin-universal.zip" {
+	if darwinAsset.Name != "shareme-darwin-arm64.dmg" {
 		t.Fatalf("unexpected darwin artifact: %#v", darwinAsset)
 	}
 }

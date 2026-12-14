@@ -21,8 +21,11 @@ jobs:
             platform: windows/amd64
             artifact_name: shareme-windows-amd64
           - os: macos-latest
-            platform: darwin/universal
-            artifact_name: shareme-darwin-universal
+            platform: darwin/arm64
+            artifact_name: shareme-darwin-arm64
+          - os: macos-latest
+            platform: darwin/amd64
+            artifact_name: shareme-darwin-amd64
           - os: ubuntu-latest
             platform: linux/amd64
             artifact_name: shareme-linux-amd64

@@ -12,8 +12,8 @@ func TestAssetNameMapping(t *testing.T) {
 	}{
 		{goos: "windows", goarch: "amd64", tag: "v0.0.4", want: "shareme-setup-0.0.4.exe"},
 		{goos: "windows", goarch: "arm64", tag: "v0.0.4", want: "shareme-setup-0.0.4.exe"},
-		{goos: "darwin", goarch: "amd64", tag: "v0.0.4", want: "shareme-darwin-universal.zip"},
-		{goos: "darwin", goarch: "arm64", tag: "v0.0.4", want: "shareme-darwin-universal.zip"},
+		{goos: "darwin", goarch: "amd64", tag: "v0.0.4", want: "shareme-darwin-amd64.dmg"},
+		{goos: "darwin", goarch: "arm64", tag: "v0.0.4", want: "shareme-darwin-arm64.dmg"},
 		{goos: "linux", goarch: "amd64", tag: "v0.0.4", want: "shareme-linux-amd64.tar.gz"},
 		{goos: "linux", goarch: "arm64", tag: "v0.0.4", want: "shareme-linux-arm64.tar.gz"},
 	}
@@ -82,6 +82,28 @@ func TestSelectAssetMissingPlatformAsset(t *testing.T) {
 	_, err := SelectAsset(release, "windows", "amd64")
 	if err == nil || !strings.Contains(err.Error(), "shareme-setup-0.0.5.exe") {
 		t.Fatalf("SelectAsset() error = %v, want expected asset name in message", err)
+	}
+}
+
+// TestSelectAssetDarwinPicksPerArchDMG 锁定按芯片分开打包后的资产选择：
+// arm64/amd64 各自匹配自己的 dmg，不再有 universal 回退。
+func TestSelectAssetDarwinPicksPerArchDMG(t *testing.T) {
+	release := Release{
+		TagName: "v0.0.4",
+		Assets: []Asset{
+			{Name: "shareme-darwin-amd64.dmg"},
+			{Name: "shareme-darwin-arm64.dmg"},
+		},
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		asset, err := SelectAsset(release, "darwin", arch)
+		if err != nil {
+			t.Fatalf("SelectAsset(darwin, %s) error = %v", arch, err)
+		}
+		want := "shareme-darwin-" + arch + ".dmg"
+		if asset.Name != want {
+			t.Fatalf("SelectAsset(darwin, %s) = %q, want %q", arch, asset.Name, want)
+		}
 	}
 }
 

@@ -17,7 +17,12 @@ DESKTOP_PLATFORMS=""
 CI_PLATFORM=""
 
 case "$(uname -s)" in
-    Darwin) DEFAULT_PLATFORM="darwin/universal" ;;
+    Darwin)
+        case "$(uname -m)" in
+            arm64) DEFAULT_PLATFORM="darwin/arm64" ;;
+            *)     DEFAULT_PLATFORM="darwin/amd64" ;;
+        esac
+        ;;
     Linux)  DEFAULT_PLATFORM="linux/amd64" ;;
     *)      DEFAULT_PLATFORM="linux/amd64" ;;
 esac
@@ -28,7 +33,7 @@ usage() {
     echo "CI mode (single platform):"
     echo "  --platform <p>     Build desktop + package for one platform"
     echo "                     Values: linux/amd64, linux/arm64,"
-    echo "                             darwin/amd64, darwin/arm64, darwin/universal"
+    echo "                             darwin/amd64, darwin/arm64"
     echo "                     (Windows 发布由 scripts/build.ps1 构建安装包)"
     echo ""
     echo "All-targets mode (default):"
@@ -39,7 +44,7 @@ usage() {
     echo "Examples:"
     echo "  $0                                    # Local: build and package"
     echo "  $0 --platform linux/amd64             # CI: single platform"
-    echo "  $0 --platform darwin/universal --no-package"
+    echo "  $0 --platform darwin/arm64 --no-package"
     exit 0
 }
 
@@ -114,68 +119,27 @@ EOF
 
 package_macos() {
     local pkg_dir="$1" release_dir="$2" name="$3"
-    local zip_path="$release_dir/$name.zip"
     local dmg_path="$release_dir/$name.dmg"
-    local installer_path="$release_dir/$name.pkg"
 
-    echo "Packaging $zip_path ..."
-    rm -f "$zip_path"
-    ditto -c -k --sequesterRsrc "$pkg_dir" "$zip_path"
-    echo "Package created: $zip_path"
+    # 拖拽式安装布局：卷根放 shareme.app 与 /Applications 快捷方式，
+    # 用户打开镜像把 app 拖进 Applications 即完成安装。
+    ln -sfn /Applications "$pkg_dir/Applications"
 
     echo "Packaging $dmg_path ..."
     rm -f "$dmg_path"
     hdiutil create -volname "shareme" -srcfolder "$pkg_dir" -ov -format UDZO "$dmg_path"
     echo "Package created: $dmg_path"
-
-    echo "Packaging $installer_path ..."
-    rm -f "$installer_path"
-    # .pkg 安装器：双击引导安装到 /Applications。zip 仍是自动更新的安装资产，
-    # pkg 只作为发布产物供首次安装使用。cp -R 带出的来源扩展属性一并清除，
-    # 避免 provenance 等杂项 xattr 混入 Payload。
-    xattr -cr "$pkg_dir" 2>/dev/null || true
-    # 禁用 bundle 重定位：pkgbuild 默认允许安装器把 app 改装到 LaunchServices
-    # 中已注册的同 bundle id 旧副本位置（用户先从 zip 手动运行过 app 时必然
-    # 存在），导致 /Applications 下看不到应用。固定安装到 install-location。
-    component_plist="$pkg_dir.component.plist"
-    pkgbuild --analyze --root "$pkg_dir" "$component_plist" >/dev/null
-    index=0
-    while /usr/libexec/PlistBuddy -c "Print :$index" "$component_plist" >/dev/null 2>&1; do
-        /usr/libexec/PlistBuddy \
-            -c "Set :$index:BundleIsRelocatable false" "$component_plist" 2>/dev/null ||
-            /usr/libexec/PlistBuddy -c "Add :$index:BundleIsRelocatable bool false" "$component_plist"
-        index=$((index + 1))
-    done
-    pkgbuild --root "$pkg_dir" --component-plist "$component_plist" \
-        --identifier "com.shareme.desktop" \
-        --version "$(resolve_version)" \
-        --install-location "/Applications" \
-        "$installer_path" >/dev/null
-    rm -f "$component_plist"
-    # 打包后自检：PackageInfo 若残留非空 relocate 条目，安装器会把 app 重定向
-    # 到 LaunchServices 里的旧副本位置（/Applications 看不到应用）。PackageInfo
-    # 根标签非标准 plist，用结构化 grep 而非 PlistBuddy 检测。
-    verify_dir="$(mktemp -d)"
-    if pkgutil --expand "$installer_path" "$verify_dir/pkg" >/dev/null 2>&1 &&
-        tr -d ' \t\n' < "$verify_dir/pkg/PackageInfo" | grep -q "<relocate><bundle"; then
-        rm -rf "$verify_dir"
-        echo "Error: pkg 仍包含 relocate 条目，安装会被重定向到旧位置" >&2
-        exit 1
-    fi
-    rm -rf "$verify_dir"
-    echo "Package created: $installer_path"
 }
 
 package_platform() {
     local platform="$1"
 
-    local name ext desktop
+    local name ext="" desktop
     case "$platform" in
         linux/amd64)   name="shareme-linux-amd64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
         linux/arm64)   name="shareme-linux-arm64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
-        darwin/amd64)  name="shareme-darwin-amd64";  ext=".zip";    desktop="dist/bin/shareme.app" ;;
-        darwin/arm64)  name="shareme-darwin-arm64";  ext=".zip";    desktop="dist/bin/shareme.app" ;;
-        darwin/universal) name="shareme-darwin-universal"; ext=".zip"; desktop="dist/bin/shareme.app" ;;
+        darwin/amd64)  name="shareme-darwin-amd64";  desktop="dist/bin/shareme.app" ;;
+        darwin/arm64)  name="shareme-darwin-arm64";  desktop="dist/bin/shareme.app" ;;
         *)
             echo "Error: unknown platform for packaging: $platform" >&2
             exit 1
@@ -185,6 +149,8 @@ package_platform() {
     local release_dir="$PROJECT_DIR/dist/release"
     local pkg_dir="$PROJECT_DIR/dist/package/$name"
 
+    # 镜像内容决定 dmg 卷根，先清掉上次残留再组装。
+    rm -rf "$pkg_dir"
     mkdir -p "$release_dir" "$pkg_dir"
 
     if [ -e "$PROJECT_DIR/$desktop" ]; then

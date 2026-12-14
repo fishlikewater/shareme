@@ -11,7 +11,8 @@
       Use in GitHub Actions matrix jobs.
 .PARAMETER Platform
   Single platform for CI mode. When set, ignores -DesktopPlatforms.
-  Values: windows/amd64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, darwin/universal.
+  Values: windows/amd64, linux/amd64, linux/arm64.
+  (macOS 产物按芯片在 macOS runner 上用 scripts/build.sh 打包。)
   windows/arm64 has no release artifact; Windows ARM64 runs the x64 build.
 .PARAMETER SkipPackage
   Build but skip packaging step.
@@ -118,9 +119,6 @@ function Invoke-Package {
     $platformMap = @{
         "linux/amd64"      = @{ Name = "shareme-linux-amd64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
         "linux/arm64"      = @{ Name = "shareme-linux-arm64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
-        "darwin/amd64"     = @{ Name = "shareme-darwin-amd64";     Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
-        "darwin/arm64"     = @{ Name = "shareme-darwin-arm64";     Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
-        "darwin/universal" = @{ Name = "shareme-darwin-universal"; Ext = ".zip";    Desktop = "dist\bin\shareme.app" }
     }
 
     $info = $platformMap[$P]

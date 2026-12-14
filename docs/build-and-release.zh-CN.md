@@ -72,9 +72,8 @@ dist/installer/shareme-setup-0.1.0.exe
 在 macOS 主机执行：
 
 ```bash
-bash scripts/build-desktop.sh darwin/universal
-bash scripts/build-desktop.sh darwin/amd64
 bash scripts/build-desktop.sh darwin/arm64
+bash scripts/build-desktop.sh darwin/amd64
 ```
 
 产物为 `dist/bin/shareme.app`，采用 ad-hoc 签名、未公证。工作台与浮球由 mygo 原生渲染（Cocoa/AppKit），不再涉及 WKWebView 私有 API 标签，浮球透明度也不再约束 App Store 分发。构建脚本会把 `go tool mygo build` 产出的 `.app` 按项目自有的 `Info.plist` 与 `Shareme.icns` 重新组装并 ad-hoc 签名。Dock 图标源由 `scripts/generate-mac-icon.ps1` 基于 Windows 主图生成到 `scripts/darwin/app-icon-mac.png`（圆角方形、HIG 边距）。首次打开若被 Gatekeeper 阻止，可在 Finder 中右键选择「打开」，或执行：
@@ -85,7 +84,7 @@ xattr -dr com.apple.quarantine /Applications/shareme.app
 
 macOS 点击 Dock 图标会打开工作台；主窗口进入全屏时浮球自动隐藏。
 
-`scripts/build.sh` 统一打包时额外生成 `shareme-darwin-*.pkg` 安装器（`pkgbuild`，安装位置 `/Applications`，双击后按引导安装，需管理员授权）；打包时显式设置 `BundleIsRelocatable=false` 并自检 PackageInfo 无 relocate 条目，防止安装器把应用重定向到 LaunchServices 中注册过的旧副本位置（否则用户先手动运行过 app 时装完 `/Applications` 下看不到应用）；zip 与 dmg 保持原格式，zip 仍是应用内更新的安装资产。macOS 15 起应用访问局域网需「本地网络」授权，Info.plist 已声明 `NSLocalNetworkUsageDescription`，首次访问会弹授权提示。
+`scripts/build.sh` 统一打包为按芯片区分的拖拽式安装镜像：挂载后的卷根包含 `shareme.app` 与 `Applications` 快捷方式，用户在 Finder 中把应用拖进 Applications 即完成安装（无向导、无需管理员授权）。同一 `shareme-darwin-<arch>.dmg` 也是应用内更新的安装资产：更新器只读挂载并整包替换 `.app`；不再发布 zip 压缩包与 `.pkg` 安装器。macOS 15 起应用访问局域网需「本地网络」授权，Info.plist 已声明 `NSLocalNetworkUsageDescription`，首次访问会弹授权提示。
 
 ### Linux
 
@@ -129,7 +128,7 @@ bash ./scripts/build.sh --platform linux/amd64
 | 平台 | 产物 | 说明 |
 |------|------|------|
 | Windows amd64（ARM64 以 x64 兼容运行） | `shareme-setup-<version>.exe` | 按用户安装的 Inno Setup 安装包 |
-| macOS amd64 / arm64 / universal | `shareme-darwin-*.zip`、`shareme-darwin-*.dmg`、`shareme-darwin-*.pkg` | `shareme.app` 采用 ad-hoc 签名，未公证；zip 供应用内更新整包替换，pkg 为双击引导安装到 `/Applications` 的安装器（安装需管理员授权） |
+| macOS arm64 / amd64 | `shareme-darwin-arm64.dmg`、`shareme-darwin-amd64.dmg` | `shareme.app` 采用 ad-hoc 签名，未公证；拖拽式安装布局（卷根含应用与 Applications 快捷方式）；同一 dmg 供应用内更新（更新器挂载镜像并整包替换 `.app`）；不再发布 zip 与 pkg |
 | Linux amd64 / arm64 | `shareme-linux-*.tar.gz`、`shareme-linux-*.deb` | deb 依赖 `libgtk-4-1` |
 
 `.github/workflows/release.yml` 在 GitHub Actions 上按矩阵构建上述平台：
@@ -162,7 +161,7 @@ dist\bin\shareme.exe --version
 | 平台 | 产物 |
 |------|------|
 | Windows amd64 / ARM64 | `shareme-setup-<version>.exe`（安装包） |
-| macOS | `shareme-darwin-universal.zip`（`.app` 整包） |
+| macOS arm64 / amd64 | `shareme-darwin-arm64.dmg` / `shareme-darwin-amd64.dmg`（`.app` 整包，按芯片选择） |
 | Linux amd64 / arm64 | `shareme-linux-amd64.tar.gz` / `shareme-linux-arm64.tar.gz` |
 
 Windows 资产名由 release tag 生成（`v0.1.0` → `shareme-setup-0.1.0.exe`），下载后用 `SHA256SUMS` 校验；校验失败或缺少 `SHA256SUMS` 时拒绝安装。
@@ -176,9 +175,9 @@ Windows 资产名由 release tag 生成（`v0.1.0` → `shareme-setup-0.1.0.exe`
 
 ## 升级与回滚
 
-原生 mygo UI 沿用与上一代 Wails 版本相同的发布资产名与更新资产名，应用内更新链路保持可用：
+原生 mygo UI 沿用与上一代 Wails 版本相同的 Windows/Linux 发布与更新资产名，macOS 改为按芯片的 dmg 更新资产，应用内更新链路保持可用：
 
-- **从 Wails 版本升级**：Windows 用户在安装包链路上照常应用内更新（检查 → 下载 → 退出并安装）；macOS 用 `shareme-darwin-universal.zip` 整包替换 `.app`；Linux 用对应 tar 包替换二进制。数据目录中的用户数据不受影响。
+- **从 Wails 版本升级**：Windows 用户在安装包链路上照常应用内更新（检查 → 下载 → 退出并安装）；macOS 用对应芯片的 `shareme-darwin-<arch>.dmg` 整包替换 `.app`；Linux 用对应 tar 包替换二进制。数据目录中的用户数据不受影响。macOS 0.2.2 及更早版本仍按已下线的 `shareme-darwin-universal.zip` 查找更新资产，需先从 Release 页面手动下载一次新版，此后才进入按芯片 dmg 的自动更新链路。
 - **Windows 应用内升级实测清单**（发版前在真机执行）：安装上一版本 → 启动 → 触发「检查更新」→ 下载新安装包 → 确认「退出并安装」→ 重启后用 `--version` 确认版本，并核对设置与会话历史完好。本地构建机可能没有 Inno Setup，首次端到端验证预期通过 `workflow_dispatch` 试构建完成。
 - **Linux 最低发行版变化**：原生构建链接 GTK4，deb 声明 `Depends: libgtk-4-1`，因此最低支持 Ubuntu 24.04+（GTK 4.14+）。Ubuntu 22.04 等 GTK3 时代发行版需先升级系统；缺少 GTK4 时应用无法启动。
 - **回滚**：保留上一版本的安装包/压缩包，重新安装即可退回 Wails 版本。数据目录（`~/.shareme`）与协议版本未变，降级可保留账号、会话与设置。

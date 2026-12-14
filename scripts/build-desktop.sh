@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Build shareme desktop app with the go.mod-locked mygo CLI for one platform.
 # Platforms: windows/amd64, windows/arm64, linux/amd64, linux/arm64,
-#            darwin/amd64, darwin/arm64, darwin/universal.
+#            darwin/amd64, darwin/arm64.
 # The compiled app lands in dist/bin; mygo's own packaging (installer/dmg/
 # archive) is skipped so the existing scripts keep naming compatibility.
 # macOS builds assemble a shareme.app bundle (Info.plist + ICNS + ad-hoc
@@ -94,10 +94,6 @@ case "$PLATFORM" in
         echo "=== Build complete: dist/bin/shareme ==="
         ;;
     darwin/amd64|darwin/arm64)
-        build_mygo
-        assemble_macos_app "$MYGO_OUT/$PLATFORM_DIR/shareme.app/Contents/MacOS/shareme"
-        ;;
-    darwin/universal)
         build_mygo
         assemble_macos_app "$MYGO_OUT/$PLATFORM_DIR/shareme.app/Contents/MacOS/shareme"
         ;;

@@ -368,6 +368,8 @@ func extractArtifact(archivePath, destination string) error {
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
 		return extractZip(archivePath, destination)
+	case strings.HasSuffix(lower, ".dmg"):
+		return extractDMG(archivePath, destination)
 	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
 		return extractTarGz(archivePath, destination)
 	default:

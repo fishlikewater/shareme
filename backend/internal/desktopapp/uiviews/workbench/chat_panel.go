@@ -921,9 +921,8 @@ func bubbleActionColor(outgoing bool) s.Color {
 func fileMessageCard(message ChatMessage) {
 	outgoing := message.Direction == "outgoing"
 	state := inferTransferState(message)
-	// 对齐 v3 fileExists === false：仅入站文件带落地路径，存在性才可判定；
-	// 出站消息无路径（FilePath 为空）不视为缺失。
-	fileRemoved := message.Kind == "file" && message.FilePath != "" && !message.FileExists
+	// 缺失态仅针对入站落地文件（出站消息的源文件被移动/删除不改变卡片状态）。
+	fileRemoved := message.Kind == "file" && message.Direction == "incoming" && message.FilePath != "" && !message.FileExists
 	hasTelemetry := hasTransferTelemetry(message.Transfer, state)
 	showProgress := message.Transfer != nil && message.Transfer.Active && hasTelemetry && !fileRemoved
 	percent := displayPercent(fileRawPercent(message.Transfer), state)
@@ -1031,7 +1030,8 @@ func fileMessageCard(message ChatMessage) {
 		})
 }
 
-// fileMessageRevealable 报告文件消息是否可定位本地文件：仅本地已落地且存在。
+// fileMessageRevealable 报告文件消息是否可定位本地文件：入站为下载落地文件、
+// 出站为发送时记录的源文件，均要求存在。
 func fileMessageRevealable(message ChatMessage) bool {
 	return message.Kind == "file" && message.FilePath != "" && message.FileExists
 }

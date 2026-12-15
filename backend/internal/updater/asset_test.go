@@ -14,8 +14,8 @@ func TestAssetNameMapping(t *testing.T) {
 		{goos: "windows", goarch: "arm64", tag: "v0.0.4", want: "shareme-setup-0.0.4.exe"},
 		{goos: "darwin", goarch: "amd64", tag: "v0.0.4", want: "shareme-darwin-amd64.dmg"},
 		{goos: "darwin", goarch: "arm64", tag: "v0.0.4", want: "shareme-darwin-arm64.dmg"},
-		{goos: "linux", goarch: "amd64", tag: "v0.0.4", want: "shareme-linux-amd64.tar.gz"},
-		{goos: "linux", goarch: "arm64", tag: "v0.0.4", want: "shareme-linux-arm64.tar.gz"},
+		{goos: "linux", goarch: "amd64", tag: "v0.0.4", want: "shareme-linux-amd64.deb"},
+		{goos: "linux", goarch: "arm64", tag: "v0.0.4", want: "shareme-linux-arm64.deb"},
 	}
 	for _, tc := range cases {
 		got, err := AssetName(tc.goos, tc.goarch, tc.tag)
@@ -42,7 +42,7 @@ func releaseFixture() Release {
 		Assets: []Asset{
 			{Name: checksumsAssetName, BrowserDownloadURL: "https://example.test/SHA256SUMS"},
 			{Name: "shareme-setup-0.0.4.exe", BrowserDownloadURL: "https://example.test/setup.exe"},
-			{Name: "shareme-linux-arm64.tar.gz", BrowserDownloadURL: "https://example.test/linux.tar.gz"},
+			{Name: "shareme-linux-arm64.deb", BrowserDownloadURL: "https://example.test/linux.deb"},
 		},
 	}
 }
@@ -63,8 +63,8 @@ func TestSelectAssetPicksMappedAsset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SelectAsset() error = %v", err)
 	}
-	if asset.Name != "shareme-linux-arm64.tar.gz" {
-		t.Fatalf("SelectAsset() = %q, want linux tar.gz", asset.Name)
+	if asset.Name != "shareme-linux-arm64.deb" {
+		t.Fatalf("SelectAsset() = %q, want linux deb", asset.Name)
 	}
 }
 

@@ -203,15 +203,15 @@ func deviceRow(item DeviceItem) {
 // deviceMenuToggle 绘制行尾「···」按钮：点击弹出行持久浮层菜单
 // （再点收起），a11y 名对齐 v3「{设备名} 操作」。
 func deviceMenuToggle(item DeviceItem) {
-	ui.ButtonBase().
+	btn := ui.ButtonBase().
 		Label(item.DisplayName+" 操作").
 		Style(
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			rowHoverAttr(),
-		).
-		OnPointer(onMenuTogglePress).
+		)
+	btn.OnPointer(func(ev ui.PointerEvent) { onMenuTogglePress(btn, ev) }).
 		OnClick(func() {
-			toggleContextMenu(contextMenuState{kind: "device", id: item.DeviceID}, menuToggleAnchor())
+			toggleContextMenu(contextMenuState{kind: "device", id: item.DeviceID, toggle: true}, menuToggleAnchor())
 		}).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(mutedColor))

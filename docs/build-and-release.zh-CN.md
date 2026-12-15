@@ -129,7 +129,7 @@ bash ./scripts/build.sh --platform linux/amd64
 |------|------|------|
 | Windows amd64（ARM64 以 x64 兼容运行） | `shareme-setup-<version>.exe` | 按用户安装的 Inno Setup 安装包 |
 | macOS arm64 / amd64 | `shareme-darwin-arm64.dmg`、`shareme-darwin-amd64.dmg` | `shareme.app` 采用 ad-hoc 签名，未公证；拖拽式安装布局（卷根含应用与 Applications 快捷方式）；同一 dmg 供应用内更新（更新器挂载镜像并整包替换 `.app`）；不再发布 zip 与 pkg |
-| Linux amd64 / arm64 | `shareme-linux-*.tar.gz`、`shareme-linux-*.deb` | deb 依赖 `libgtk-4-1` |
+| Linux amd64 / arm64 | `shareme-linux-*.deb` | deb 依赖 `libgtk-4-1`；不再发布 tar.gz |
 
 `.github/workflows/release.yml` 在 GitHub Actions 上按矩阵构建上述平台：
 
@@ -162,12 +162,12 @@ dist\bin\shareme.exe --version
 |------|------|
 | Windows amd64 / ARM64 | `shareme-setup-<version>.exe`（安装包） |
 | macOS arm64 / amd64 | `shareme-darwin-arm64.dmg` / `shareme-darwin-amd64.dmg`（`.app` 整包，按芯片选择） |
-| Linux amd64 / arm64 | `shareme-linux-amd64.tar.gz` / `shareme-linux-arm64.tar.gz` |
+| Linux amd64 / arm64 | `shareme-linux-amd64.deb` / `shareme-linux-arm64.deb` |
 
 Windows 资产名由 release tag 生成（`v0.1.0` → `shareme-setup-0.1.0.exe`），下载后用 `SHA256SUMS` 校验；校验失败或缺少 `SHA256SUMS` 时拒绝安装。
 
 4. 下载完成后用 Release 中的 `SHA256SUMS` 校验所选产物；校验失败或缺少 `SHA256SUMS` 时拒绝安装。
-5. 用户确认「退出并安装」后，应用以新包内二进制启动更新助手；主进程退出后助手完成安装：Windows 以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER` 静默运行安装包，由安装器替换文件并通过 `[Run]` 自动启动新版本；macOS 整包替换、Linux 二进制替换后重新启动。助手日志写入数据目录 `logs/update.log`，Windows 安装器日志为同目录的 `installer.log`。
+5. 用户确认「退出并安装」后，应用以新包内二进制启动更新助手；主进程退出后助手完成安装：Windows 以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER` 静默运行安装包，由安装器替换文件并通过 `[Run]` 自动启动新版本；macOS 整包替换、Linux 从 deb 的 `data.tar.gz` 解出二进制替换后重新启动。助手日志写入数据目录 `logs/update.log`，Windows 安装器日志为同目录的 `installer.log`。
 
 ### 发布流水线要求
 
@@ -175,12 +175,12 @@ Windows 资产名由 release tag 生成（`v0.1.0` → `shareme-setup-0.1.0.exe`
 
 ## 升级与回滚
 
-原生 mygo UI 沿用与上一代 Wails 版本相同的 Windows/Linux 发布与更新资产名，macOS 改为按芯片的 dmg 更新资产，应用内更新链路保持可用：
+原生 mygo UI 沿用与上一代 Wails 版本相同的 Windows 发布与更新资产名，Linux 改为仅发布 deb 更新资产，macOS 改为按芯片的 dmg 更新资产，应用内更新链路保持可用：
 
-- **从 Wails 版本升级**：Windows 用户在安装包链路上照常应用内更新（检查 → 下载 → 退出并安装）；macOS 用对应芯片的 `shareme-darwin-<arch>.dmg` 整包替换 `.app`；Linux 用对应 tar 包替换二进制。数据目录中的用户数据不受影响。macOS 0.2.2 及更早版本仍按已下线的 `shareme-darwin-universal.zip` 查找更新资产，需先从 Release 页面手动下载一次新版，此后才进入按芯片 dmg 的自动更新链路。
+- **从 Wails 版本升级**：Windows 用户在安装包链路上照常应用内更新（检查 → 下载 → 退出并安装）；macOS 用对应芯片的 `shareme-darwin-<arch>.dmg` 整包替换 `.app`；Linux 从对应 `shareme-linux-<arch>.deb` 解出二进制替换当前可执行文件。数据目录中的用户数据不受影响。macOS 0.2.2 及更早版本仍按已下线的 `shareme-darwin-universal.zip` 查找更新资产，需先从 Release 页面手动下载一次新版，此后才进入按芯片 dmg 的自动更新链路；Linux 0.2.3 及更早版本仍按已下线的 `shareme-linux-<arch>.tar.gz` 查找更新资产，需先从 Release 页面手动下载一次当前安装包，此后进入 deb 自动更新链路。
 - **Windows 应用内升级实测清单**（发版前在真机执行）：安装上一版本 → 启动 → 触发「检查更新」→ 下载新安装包 → 确认「退出并安装」→ 重启后用 `--version` 确认版本，并核对设置与会话历史完好。本地构建机可能没有 Inno Setup，首次端到端验证预期通过 `workflow_dispatch` 试构建完成。
 - **Linux 最低发行版变化**：原生构建链接 GTK4，deb 声明 `Depends: libgtk-4-1`，因此最低支持 Ubuntu 24.04+（GTK 4.14+）。Ubuntu 22.04 等 GTK3 时代发行版需先升级系统；缺少 GTK4 时应用无法启动。
-- **回滚**：保留上一版本的安装包/压缩包，重新安装即可退回 Wails 版本。数据目录（`~/.shareme`）与协议版本未变，降级可保留账号、会话与设置。
+- **回滚**：保留上一版本的安装包（`.exe` / `.dmg` / `.deb`），重新安装即可退回上一版本。数据目录（`~/.shareme`）与协议版本未变，降级可保留账号、会话与设置。
 
 ### 从 v0.0.4 升级
 

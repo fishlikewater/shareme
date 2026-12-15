@@ -30,7 +30,7 @@ func planInstall(stagingDir string) (ApplyArgs, error) {
 	if err != nil {
 		return ApplyArgs{}, err
 	}
-	artifact := filepath.Join(stagingDir, "shareme")
+	artifact := filepath.Join(stagingDir, "usr", "bin", "shareme")
 	if err := requireFile(artifact, "shareme"); err != nil {
 		return ApplyArgs{}, err
 	}

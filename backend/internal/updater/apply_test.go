@@ -3,6 +3,7 @@ package updater
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"os"
@@ -195,6 +196,58 @@ func TestExtractTarGz(t *testing.T) {
 	}
 }
 
+func TestExtractDeb(t *testing.T) {
+	dir := t.TempDir()
+	dataArchive := filepath.Join(dir, "data.tar.gz")
+	writeTarGz(t, dataArchive, []tarEntry{
+		{name: "./usr/bin/shareme", content: "deb-linux-binary", mode: 0o755},
+		{name: "./usr/share/applications/shareme.desktop", content: "[Desktop Entry]", mode: 0o644},
+	})
+	data, err := os.ReadFile(dataArchive)
+	if err != nil {
+		t.Fatalf("读取 data.tar.gz: %v", err)
+	}
+	archive := filepath.Join(dir, "update.deb")
+	writeDeb(t, archive, []debMember{
+		{name: "debian-binary", content: []byte("2.0\n")},
+		{name: "control.tar.gz", content: []byte("control")},
+		{name: "data.tar.gz", content: data},
+	})
+	staging := filepath.Join(dir, "staging")
+	if err := extractArtifact(archive, staging); err != nil {
+		t.Fatalf("extractArtifact: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(staging, "usr", "bin", "shareme"))
+	if err != nil || string(got) != "deb-linux-binary" {
+		t.Fatalf("usr/bin/shareme = %q, err = %v", got, err)
+	}
+}
+
+func TestExtractDebRejectsMissingDataMember(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "update.deb")
+	writeDeb(t, archive, []debMember{
+		{name: "debian-binary", content: []byte("2.0\n")},
+	})
+	err := extractArtifact(archive, filepath.Join(dir, "staging"))
+	if err == nil || !strings.Contains(err.Error(), "缺少 data.tar.gz") {
+		t.Fatalf("extractArtifact 应拒绝缺少 data.tar.gz 的 deb, err = %v", err)
+	}
+}
+
+func TestExtractDebRejectsUnsupportedDataCompression(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "update.deb")
+	writeDeb(t, archive, []debMember{
+		{name: "debian-binary", content: []byte("2.0\n")},
+		{name: "data.tar.xz", content: []byte("xz-data")},
+	})
+	err := extractArtifact(archive, filepath.Join(dir, "staging"))
+	if err == nil || !strings.Contains(err.Error(), "不支持的更新包压缩格式") {
+		t.Fatalf("extractArtifact 应拒绝 xz 数据压缩, err = %v", err)
+	}
+}
+
 func TestExtractArtifactRejectsUnknownFormat(t *testing.T) {
 	err := extractArtifact(filepath.Join(t.TempDir(), "update.rar"), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "不支持的更新包格式") {
@@ -297,5 +350,30 @@ func writeTarGz(t *testing.T, path string, entries []tarEntry) {
 	}
 	if err := file.Close(); err != nil {
 		t.Fatalf("关闭 tar.gz 文件: %v", err)
+	}
+}
+
+type debMember struct {
+	name    string
+	content []byte
+}
+
+func writeDeb(t *testing.T, path string, members []debMember) {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.WriteString("!<arch>\n")
+	for _, member := range members {
+		header := fmt.Sprintf("%-16s%-12s%-6s%-6s%-8s%-10d`\n", member.name, "0", "0", "0", "100644", len(member.content))
+		if len(header) != 60 {
+			t.Fatalf("ar 头长度 = %d, want 60", len(header))
+		}
+		buf.WriteString(header)
+		buf.Write(member.content)
+		if len(member.content)%2 == 1 {
+			buf.WriteByte('\n')
+		}
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("写入 deb: %v", err)
 	}
 }

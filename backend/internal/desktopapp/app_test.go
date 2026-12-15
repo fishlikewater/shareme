@@ -305,7 +305,7 @@ func (s *desktopBridgeRuntimeStub) SendTextMessage(context.Context, string, stri
 	return appruntime.MessageSnapshot{}, nil
 }
 
-func (s *desktopBridgeRuntimeStub) SendFile(context.Context, string, string, int64, io.Reader) (appruntime.TransferSnapshot, error) {
+func (s *desktopBridgeRuntimeStub) SendFile(context.Context, string, string, int64, io.Reader, string) (appruntime.TransferSnapshot, error) {
 	return appruntime.TransferSnapshot{}, nil
 }
 

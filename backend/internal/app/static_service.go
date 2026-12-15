@@ -38,7 +38,7 @@ func (s StaticService) SendTextMessage(_ context.Context, _ string, _ string) (M
 	return MessageSnapshot{}, fmt.Errorf("text messaging not supported by static service")
 }
 
-func (s StaticService) SendFile(_ context.Context, _ string, _ string, _ int64, _ io.Reader) (TransferSnapshot, error) {
+func (s StaticService) SendFile(_ context.Context, _ string, _ string, _ int64, _ io.Reader, _ string) (TransferSnapshot, error) {
 	return TransferSnapshot{}, fmt.Errorf("file transfer not supported by static service")
 }
 

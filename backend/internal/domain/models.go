@@ -36,6 +36,7 @@ type Message struct {
 	Body           string
 	Status         string
 	CreatedAt      time.Time
+	LocalPath      string
 }
 
 type MessageBoundary struct {

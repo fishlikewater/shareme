@@ -113,7 +113,8 @@ Description: shareme 局域网消息与文件传输
 EOF
 
     echo "Packaging $deb ..."
-    dpkg-deb --build --root-owner-group "$stage" "$deb"
+    # 强制 gzip 数据压缩：应用内更新器用标准库解包 data.tar.gz。
+    dpkg-deb -Zgzip --build --root-owner-group "$stage" "$deb"
     echo "Package created: $deb"
 }
 
@@ -134,12 +135,12 @@ package_macos() {
 package_platform() {
     local platform="$1"
 
-    local name ext="" desktop
+    local name
     case "$platform" in
-        linux/amd64)   name="shareme-linux-amd64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
-        linux/arm64)   name="shareme-linux-arm64";   ext=".tar.gz"; desktop="dist/bin/shareme" ;;
-        darwin/amd64)  name="shareme-darwin-amd64";  desktop="dist/bin/shareme.app" ;;
-        darwin/arm64)  name="shareme-darwin-arm64";  desktop="dist/bin/shareme.app" ;;
+        linux/amd64)   name="shareme-linux-amd64" ;;
+        linux/arm64)   name="shareme-linux-arm64" ;;
+        darwin/amd64)  name="shareme-darwin-amd64" ;;
+        darwin/arm64)  name="shareme-darwin-arm64" ;;
         *)
             echo "Error: unknown platform for packaging: $platform" >&2
             exit 1
@@ -147,35 +148,26 @@ package_platform() {
     esac
 
     local release_dir="$PROJECT_DIR/dist/release"
-    local pkg_dir="$PROJECT_DIR/dist/package/$name"
-
-    # 镜像内容决定 dmg 卷根，先清掉上次残留再组装。
-    rm -rf "$pkg_dir"
-    mkdir -p "$release_dir" "$pkg_dir"
-
-    if [ -e "$PROJECT_DIR/$desktop" ]; then
-        cp -R "$PROJECT_DIR/$desktop" "$pkg_dir/"
-    else
-        echo "Error: desktop artifact not found: $desktop" >&2
-        exit 1
-    fi
-
-    local archive="$release_dir/$name$ext"
+    mkdir -p "$release_dir"
 
     case "$platform" in
         linux/*)
-            echo "Packaging $archive ..."
-            tar -czf "$archive" -C "$pkg_dir" .
-            echo "Package created: $archive"
+            # Linux 只发布 deb 安装包，不再产出 tar.gz。
             package_linux_deb "$platform" "$name"
             ;;
         darwin/*)
+            local pkg_dir="$PROJECT_DIR/dist/package/$name"
+            # 镜像内容决定 dmg 卷根，先清掉上次残留再组装。
+            rm -rf "$pkg_dir"
+            mkdir -p "$pkg_dir"
+            local desktop="dist/bin/shareme.app"
+            if [ -e "$PROJECT_DIR/$desktop" ]; then
+                cp -R "$PROJECT_DIR/$desktop" "$pkg_dir/"
+            else
+                echo "Error: desktop artifact not found: $desktop" >&2
+                exit 1
+            fi
             package_macos "$pkg_dir" "$release_dir" "$name"
-            ;;
-        *)
-            echo "Packaging $archive ..."
-            (cd "$pkg_dir" && zip -qr "$archive" .)
-            echo "Package created: $archive"
             ;;
     esac
 }

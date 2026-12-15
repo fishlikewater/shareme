@@ -1961,7 +1961,12 @@ func TestSendFilePersistsTransferAndMarksDone(t *testing.T) {
 		Transport: transport,
 	})
 
-	transfer, err := svc.SendFile(context.Background(), conversationIDForPeer(t, db, "peer-6"), "hello.txt", int64(len("hello")), bytes.NewReader([]byte("hello")))
+	localFile := filepath.Join(t.TempDir(), "hello.txt")
+	if err := os.WriteFile(localFile, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write local file: %v", err)
+	}
+	conversationID := conversationIDForPeer(t, db, "peer-6")
+	transfer, err := svc.SendFile(context.Background(), conversationID, "hello.txt", int64(len("hello")), bytes.NewReader([]byte("hello")), localFile)
 	if err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -1978,6 +1983,34 @@ func TestSendFilePersistsTransferAndMarksDone(t *testing.T) {
 	}
 	if len(transfers) != 1 || transfers[0].State != "done" || transfers[0].FileName != "hello.txt" {
 		t.Fatalf("unexpected stored transfers: %#v", transfers)
+	}
+
+	messages, err := db.ListMessages(conversationID)
+	if err != nil {
+		t.Fatalf("unexpected list messages error: %v", err)
+	}
+	if len(messages) != 1 || messages[0].LocalPath != localFile {
+		t.Fatalf("outgoing message must persist local path, got %#v", messages)
+	}
+	snapshot := toMessageSnapshot(messages[0], "peer-6", t.TempDir())
+	if snapshot.FilePath != localFile || !snapshot.FileExists {
+		t.Fatalf("outgoing snapshot = %#v, want local file %q exists", snapshot, localFile)
+	}
+}
+
+func TestResolveMessageFilePath(t *testing.T) {
+	outgoing := domain.Message{Kind: "file", Direction: "outgoing", Body: "a.txt", LocalPath: "/tmp/a.txt"}
+	if got := resolveMessageFilePath(outgoing, "/downloads"); got != "/tmp/a.txt" {
+		t.Fatalf("outgoing file path = %q, want /tmp/a.txt", got)
+	}
+	incoming := domain.Message{Kind: "file", Direction: "incoming", Body: "b.txt"}
+	wantIncoming := filepath.Join("/downloads", "b.txt")
+	if got := resolveMessageFilePath(incoming, "/downloads"); got != wantIncoming {
+		t.Fatalf("incoming file path = %q, want %q", got, wantIncoming)
+	}
+	text := domain.Message{Kind: "text", Direction: "outgoing", LocalPath: "/tmp/x"}
+	if got := resolveMessageFilePath(text, "/downloads"); got != "" {
+		t.Fatalf("text path = %q, want empty", got)
 	}
 }
 
@@ -2038,6 +2071,7 @@ func TestSendFilePublishesActiveTransferSnapshot(t *testing.T) {
 		"hello.txt",
 		32,
 		bytes.NewReader(bytes.Repeat([]byte("a"), 32)),
+		"",
 	); err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -2106,6 +2140,7 @@ func TestSendFileThrottlesIntermediateTransferSnapshots(t *testing.T) {
 		"hello.txt",
 		128<<10,
 		bytes.NewReader(make([]byte, 128<<10)),
+		"",
 	); err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -2203,6 +2238,7 @@ func TestSendFilePublishesMeaningfulIntermediateTelemetryUnderThrottle(t *testin
 			step:    8,
 			delay:   10 * time.Millisecond,
 		},
+		"",
 	); err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -2279,6 +2315,7 @@ func TestSendFilePersistsOutgoingFileMessageAsSent(t *testing.T) {
 		"deliver.txt",
 		int64(len("hello")),
 		bytes.NewReader([]byte("hello")),
+		"",
 	); err != nil {
 		t.Fatalf("unexpected send file error: %v", err)
 	}
@@ -2353,6 +2390,7 @@ func TestSendFileClearsActiveTelemetryWhenOutcomePersistFails(t *testing.T) {
 		"deliver.txt",
 		int64(len("hello")),
 		bytes.NewReader([]byte("hello")),
+		"",
 	)
 	if err != nil {
 		t.Fatalf("expected send file to stay successful when only local outcome persistence fails, got %v", err)
@@ -2454,6 +2492,7 @@ func TestSendFileUsesMultipartSessionForLargeFiles(t *testing.T) {
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
+		"",
 	)
 	if err != nil {
 		t.Fatalf("send file: %v", err)
@@ -2540,6 +2579,7 @@ func TestSendFileMultipartFailureStateMarksMessageFailed(t *testing.T) {
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
+		"",
 	)
 	if err != nil {
 		t.Fatalf("send file: %v", err)
@@ -2638,6 +2678,7 @@ func TestMultipartTransferPublishesSingleAggregatedTransferSnapshot(t *testing.T
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
+		"",
 	)
 	if err != nil {
 		t.Fatalf("send file: %v", err)
@@ -2731,6 +2772,7 @@ func TestMultipartTransferTerminalEventIsAlwaysPublished(t *testing.T) {
 		"large.bin",
 		fileSize,
 		&repeatingByteReader{remaining: fileSize, value: 'a'},
+		"",
 	); err != nil {
 		t.Fatalf("send file: %v", err)
 	}
@@ -2808,6 +2850,7 @@ func TestSendFileMultipartUsesSuggestedParallelism(t *testing.T) {
 		"large.bin",
 		fileSize,
 		bytes.NewReader(make([]byte, int(fileSize))),
+		"",
 	); err != nil {
 		t.Fatalf("send file: %v", err)
 	}

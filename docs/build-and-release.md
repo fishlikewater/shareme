@@ -129,7 +129,7 @@ Release artifacts:
 |------|------|------|
 | Windows amd64 (ARM64 runs via x64 emulation) | `shareme-setup-<version>.exe` | Per-user Inno Setup installer |
 | macOS arm64 / amd64 | `shareme-darwin-arm64.dmg`, `shareme-darwin-amd64.dmg` | `shareme.app` is ad-hoc signed and not notarized; drag-install layout (the volume holds the app plus an Applications shortcut); the same dmg is the asset for in-app whole-bundle updates (the updater mounts it and replaces the `.app`); no zip or pkg is published |
-| Linux amd64 / arm64 | `shareme-linux-*.tar.gz`, `shareme-linux-*.deb` | The deb depends on `libgtk-4-1` |
+| Linux amd64 / arm64 | `shareme-linux-*.deb` | The deb depends on `libgtk-4-1`; no tar.gz is published |
 
 `.github/workflows/release.yml` builds the platforms above as a matrix on GitHub Actions:
 
@@ -162,12 +162,12 @@ The build uses `-trimpath`; by design Go does not record `-ldflags` in binary me
 |------|------|
 | Windows amd64 / ARM64 | `shareme-setup-<version>.exe` (installer) |
 | macOS arm64 / amd64 | `shareme-darwin-arm64.dmg` / `shareme-darwin-amd64.dmg` (the whole `.app`, per chip) |
-| Linux amd64 / arm64 | `shareme-linux-amd64.tar.gz` / `shareme-linux-arm64.tar.gz` |
+| Linux amd64 / arm64 | `shareme-linux-amd64.deb` / `shareme-linux-arm64.deb` |
 
 The Windows asset name is generated from the release tag (`v0.1.0` → `shareme-setup-0.1.0.exe`); after download it is verified with `SHA256SUMS`; installation is refused if verification fails or `SHA256SUMS` is missing.
 
 4. After the download completes, the selected artifact is verified with the `SHA256SUMS` from the Release; installation is refused if verification fails or `SHA256SUMS` is missing.
-5. After the user confirms "Quit and install", the app starts the update helper from the new package's binary; once the main process exits, the helper completes the installation: on Windows it runs the installer silently with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER`, and the installer replaces files and automatically starts the new version through `[Run]`; on macOS the whole bundle is replaced, and on Linux the binary is replaced, then the app restarts. Helper logs are written to `logs/update.log` in the data directory, and the Windows installer log is `installer.log` in the same directory.
+5. After the user confirms "Quit and install", the app starts the update helper from the new package's binary; once the main process exits, the helper completes the installation: on Windows it runs the installer silently with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER`, and the installer replaces files and automatically starts the new version through `[Run]`; on macOS the whole bundle is replaced, on Linux the binary is extracted from the deb's `data.tar.gz` and replaced, then the app restarts. Helper logs are written to `logs/update.log` in the data directory, and the Windows installer log is `installer.log` in the same directory.
 
 ### Release pipeline requirements
 
@@ -175,12 +175,12 @@ The Windows asset name is generated from the release tag (`v0.1.0` → `shareme-
 
 ## Upgrade and rollback
 
-The native mygo UI keeps the Windows and Linux release/update asset names of the previous Wails-based releases, and macOS now uses per-chip dmg update assets, so in-app updates keep working:
+The native mygo UI keeps the Windows release/update asset name of the previous Wails-based releases, Linux now publishes only the deb update asset, and macOS uses per-chip dmg update assets, so in-app updates keep working:
 
-- **Upgrading from a Wails release**: Windows users on the installer path update in-app as usual (check → download → quit and install); macOS updates replace the whole `.app` from the matching `shareme-darwin-<arch>.dmg`; Linux replaces the binary from the matching tarball. User data under the data directory is untouched. macOS versions up to 0.2.2 look for the retired `shareme-darwin-universal.zip` asset, so they need one manual download from the Release page before the per-chip dmg update path takes over.
+- **Upgrading from a Wails release**: Windows users on the installer path update in-app as usual (check → download → quit and install); macOS updates replace the whole `.app` from the matching `shareme-darwin-<arch>.dmg`; Linux extracts the binary from the matching `shareme-linux-<arch>.deb` and replaces the current executable. User data under the data directory is untouched. macOS versions up to 0.2.2 look for the retired `shareme-darwin-universal.zip` asset, so they need one manual download from the Release page before the per-chip dmg update path takes over; Linux versions up to 0.2.3 look for the retired `shareme-linux-<arch>.tar.gz` asset, so they need one manual download of the current package from the Release page before the deb update path takes over.
 - **Windows in-app upgrade checklist** (run on a real machine before tagging): install the previous release, launch it, trigger "Check for updates", download the new installer, confirm "Quit and install", then verify the restarted app reports the new version with `--version` and that settings/history are intact. Because the local build host may not have Inno Setup, the first end-to-end pass is expected to run through a `workflow_dispatch` trial build.
 - **Linux minimum distribution change**: the native build links GTK4 and the deb declares `Depends: libgtk-4-1`, so the minimum supported distribution is Ubuntu 24.04+ (GTK 4.14+). Ubuntu 22.04 and other GTK3-era distributions need an OS upgrade; the app does not start without GTK4.
-- **Rollback**: keep the previous release installer/archive; reinstalling it restores the Wails-based build. The data directory (`~/.shareme`) and protocol versions are unchanged, so a downgrade keeps accounts, sessions, and settings intact.
+- **Rollback**: keep the previous release package (`.exe` / `.dmg` / `.deb`); reinstalling it restores the previous version. The data directory (`~/.shareme`) and protocol versions are unchanged, so a downgrade keeps accounts, sessions, and settings intact.
 
 ### Upgrading from v0.0.4
 

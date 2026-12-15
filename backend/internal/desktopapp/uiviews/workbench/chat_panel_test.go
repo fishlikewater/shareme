@@ -509,7 +509,7 @@ func fileChatSnapshot() appruntime.BootstrapSnapshot {
 			{ConversationID: "conv-a", PeerDeviceID: "peer-1", PeerDeviceName: "办公室副机", Name: "项目 A", UpdatedAt: at(1)},
 		},
 		Messages: []appruntime.MessageSnapshot{
-			{MessageID: "mf1", ConversationID: "conv-a", Direction: "outgoing", Kind: "file", Body: "演示文档.pdf", Status: "sent", CreatedAt: at(6)},
+			{MessageID: "mf1", ConversationID: "conv-a", Direction: "outgoing", Kind: "file", Body: "演示文档.pdf", Status: "sent", CreatedAt: at(6), FilePath: "/documents/演示文档.pdf", FileExists: true},
 			{MessageID: "mf2", ConversationID: "conv-a", Direction: "incoming", Kind: "file", Body: "照片.jpg", Status: "sent", CreatedAt: at(5), FilePath: "/downloads/照片.jpg", FileExists: true},
 			{MessageID: "mf3", ConversationID: "conv-a", Direction: "outgoing", Kind: "file", Body: "视频.mp4", Status: "sending", CreatedAt: at(4)},
 			{MessageID: "mf4", ConversationID: "conv-a", Direction: "outgoing", Kind: "file", Body: "失败.bin", Status: "failed", CreatedAt: at(3)},
@@ -561,21 +561,28 @@ func TestFileCardsRenderStates(t *testing.T) {
 	}
 }
 
+func fileRevealMenuLabel() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "在文件资源管理器中打开"
+	case "darwin":
+		return "在访达中显示"
+	default:
+		return "在文件管理器中打开"
+	}
+}
+
 // TestFileMessageContextMenuRevealsInFileManager 锁定文件消息右键菜单：
-// 本地存在的文件可按平台文案在系统文件管理器中打开。
+// 接收方与发送方文件气泡只要本地文件存在，都可按平台文案在文件管理器中打开。
 func TestFileMessageContextMenuRevealsInFileManager(t *testing.T) {
 	tester := setupFileChat(t)
 	var revealed []string
 	SetHooks(Hooks{OnRevealInExplorer: func(path string) { revealed = append(revealed, path) }})
 	defer SetHooks(Hooks{})
+	label := fileRevealMenuLabel()
 
+	// 接收方：打开下载落地文件。
 	rightClickLabel(t, tester, "照片.jpg")
-	label := "在文件资源管理器中打开"
-	if runtime.GOOS == "darwin" {
-		label = "在访达中显示"
-	} else if runtime.GOOS != "windows" {
-		label = "在文件管理器中打开"
-	}
 	if !hasExactText(tester, label) {
 		t.Fatalf("file context menu item %q missing, texts=%q", label, tester.Texts())
 	}
@@ -589,9 +596,25 @@ func TestFileMessageContextMenuRevealsInFileManager(t *testing.T) {
 	if hasExactText(tester, label) {
 		t.Fatalf("menu must close after choosing reveal, texts=%q", tester.Texts())
 	}
+
+	// 发送方：打开发送时的本地源文件。
+	rightClickLabel(t, tester, "演示文档.pdf")
+	if !hasExactText(tester, label) {
+		t.Fatalf("outgoing file context menu item %q missing, texts=%q", label, tester.Texts())
+	}
+	if err := tester.Click(label); err != nil {
+		t.Fatalf("click reveal item for outgoing file: %v", err)
+	}
+	tester.Frame()
+	if len(revealed) != 2 || revealed[1] != "/documents/演示文档.pdf" {
+		t.Fatalf("OnRevealInExplorer = %v, want outgoing source path", revealed)
+	}
+	if hasExactText(tester, label) {
+		t.Fatalf("menu must close after choosing reveal, texts=%q", tester.Texts())
+	}
 }
 
-// TestFileMessageContextMenuHiddenWhenUnavailable 文件已移除或无本地落地
+// TestFileMessageContextMenuHiddenWhenUnavailable 文件已移除或无本地
 // 路径时不出现「打开位置」菜单。
 func TestFileMessageContextMenuHiddenWhenUnavailable(t *testing.T) {
 	tester := setupFileChat(t)
@@ -603,8 +626,8 @@ func TestFileMessageContextMenuHiddenWhenUnavailable(t *testing.T) {
 	closeContextMenu()
 	tester.Frame()
 
-	// 出站文件无落地路径，同样不提供。
-	rightClickLabel(t, tester, "演示文档.pdf")
+	// 出站文件没有记录源路径（如发送中）时同样不提供。
+	rightClickLabel(t, tester, "视频.mp4")
 	if _, ok := tester.Find("上下文菜单"); ok {
 		t.Fatalf("no context menu must open for file without local path, texts=%q", tester.Texts())
 	}

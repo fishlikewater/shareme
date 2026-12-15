@@ -288,9 +288,10 @@ func TestSessionRowContextMenuOpensPopover(t *testing.T) {
 	}
 }
 
-// TestContextMenuDoesNotAutoDismiss 锁定用户要求：右键菜单不随点击外部、
-// 列表/存储刷新或失焦自动消失（旧 PopoverMenu 会立即关闭）。
-func TestContextMenuDoesNotAutoDismiss(t *testing.T) {
+// TestContextMenuOutsideClickDismisses 锁定菜单交互：跨列表/存储刷新保持
+// 打开，但点击菜单外部（其它行或空白区域）必须关闭；外部点击仍落到原元素；
+// Esc 也关闭。
+func TestContextMenuOutsideClickDismisses(t *testing.T) {
 	tester := setupSessionsView(t)
 	st := store.Default()
 
@@ -299,19 +300,7 @@ func TestContextMenuDoesNotAutoDismiss(t *testing.T) {
 		t.Fatalf("menu must open on right-click, texts=%q", tester.Texts())
 	}
 
-	// 点击其他行的内容：菜单保持，同时该点击照常生效（选中会话）。
-	if err := tester.Click("项目 B"); err != nil {
-		t.Fatalf("click outside row: %v", err)
-	}
-	tester.Frame()
-	if !hasExactText(tester, "重命名会话") {
-		t.Fatalf("menu must survive outside click, texts=%q", tester.Texts())
-	}
-	if selectedConversationID.Get() != "conv-b" {
-		t.Fatalf("outside click must still act, selection = %q", selectedConversationID.Get())
-	}
-
-	// 列表/存储刷新（同步快照更新并驱动版本）也不得关闭菜单。
+	// 列表/存储刷新（同步快照更新并驱动版本）不得关闭菜单。
 	sn := sessionSnapshot()
 	sn.Conversations[1].Name = "项目 B 更新"
 	st.Init(sn, 0)
@@ -321,7 +310,31 @@ func TestContextMenuDoesNotAutoDismiss(t *testing.T) {
 		t.Fatalf("menu must survive store refresh, texts=%q", tester.Texts())
 	}
 
-	// Esc 是显式关闭方式。
+	// 点击其它行：菜单关闭，且该点击照常生效（选中会话）。
+	if err := tester.Click("项目 B 更新"); err != nil {
+		t.Fatalf("click outside row: %v", err)
+	}
+	tester.Frame()
+	if hasExactText(tester, "重命名会话") {
+		t.Fatalf("outside click must close the menu, texts=%q", tester.Texts())
+	}
+	if selectedConversationID.Get() != "conv-b" {
+		t.Fatalf("outside click must still act, selection = %q", selectedConversationID.Get())
+	}
+
+	// 点击空白区域：菜单关闭。
+	rightClickLabel(t, tester, "项目 A")
+	if !hasExactText(tester, "重命名会话") {
+		t.Fatalf("menu must reopen on right-click, texts=%q", tester.Texts())
+	}
+	tester.ClickAt(ui.Point{X: 30, Y: 650})
+	tester.Frame()
+	if hasExactText(tester, "重命名会话") {
+		t.Fatalf("blank click must close the menu, texts=%q", tester.Texts())
+	}
+
+	// Esc 关闭。
+	rightClickLabel(t, tester, "项目 A")
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 	if hasExactText(tester, "重命名会话") {
@@ -347,6 +360,19 @@ func TestSessionRowMenuButtonOpensPopover(t *testing.T) {
 	}
 	assertFloatingMenuGeometry(t, tester, "重命名会话")
 	assertRowStable(t, tester, "项目 A", rowBefore)
+	// 「···」菜单以按钮矩形为锚点：面板紧贴按钮下方弹出。
+	toggleRect, ok := tester.Find("项目 A 操作")
+	if !ok {
+		t.Fatalf("toggle rect missing, texts=%q", tester.Texts())
+	}
+	panel, ok := tester.Find("上下文菜单")
+	if !ok {
+		t.Fatalf("toggle context menu panel missing, texts=%q", tester.Texts())
+	}
+	if panel.Y < toggleRect.Y+toggleRect.H-1 || panel.Y > toggleRect.Y+toggleRect.H+8 {
+		t.Fatalf("toggle menu panel Y = %.1f, want just below toggle (%.1f..%.1f)",
+			panel.Y, toggleRect.Y+toggleRect.H, toggleRect.Y+toggleRect.H+8)
+	}
 
 	// 再点「···」收起菜单。
 	if err := tester.Click("项目 A 操作"); err != nil {
@@ -357,7 +383,7 @@ func TestSessionRowMenuButtonOpensPopover(t *testing.T) {
 		t.Fatalf("menu must close on second toggle, texts=%q", tester.Texts())
 	}
 
-	// 菜单展开时点击行主体：行点击正常选中，但菜单不自动消失。
+	// 菜单展开时点击行主体：菜单关闭，且该点击照常选中会话。
 	var selected []string
 	SetHooks(Hooks{OnSelectConversation: func(id string) { selected = append(selected, id) }})
 	defer SetHooks(Hooks{})
@@ -369,15 +395,19 @@ func TestSessionRowMenuButtonOpensPopover(t *testing.T) {
 		t.Fatalf("click row body: %v", err)
 	}
 	tester.Frame()
-	if !hasExactText(tester, "重命名会话") {
-		t.Fatalf("menu must stay open on outside click, texts=%q", tester.Texts())
+	if hasExactText(tester, "重命名会话") {
+		t.Fatalf("outside click must close the menu, texts=%q", tester.Texts())
 	}
 	if len(selected) == 0 || selected[len(selected)-1] != "conv-a" || selectedConversationID.Get() != "conv-a" {
 		t.Fatalf("selection = %v, signal = %q", selected, selectedConversationID.Get())
 	}
 
-	// 菜单项执行动作后关闭并打开重命名对话框（对话框标题与菜单项同名，
-	// 用面板 Label 判定菜单已收起）。
+	// 重新打开菜单：菜单项执行动作后关闭并打开重命名对话框（对话框标题
+	// 与菜单项同名，用面板 Label 判定菜单已收起）。
+	if err := tester.Click("项目 A 操作"); err != nil {
+		t.Fatalf("reopen menu for rename: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("重命名会话"); err != nil {
 		t.Fatalf("choose rename from open menu: %v", err)
 	}

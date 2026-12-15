@@ -21,7 +21,7 @@ func AssetName(goos, goarch, releaseTag string) (string, error) {
 		}
 	case "linux":
 		if goarch == "amd64" || goarch == "arm64" {
-			return "shareme-linux-" + goarch + ".tar.gz", nil
+			return "shareme-linux-" + goarch + ".deb", nil
 		}
 	}
 	return "", fmt.Errorf("不支持的更新平台: %s/%s", goos, goarch)

@@ -21,7 +21,7 @@ type RuntimeCommands interface {
 	CreateConversation(ctx context.Context, peerDeviceID string, name string) (app.ConversationSnapshot, error)
 	SetConversationName(ctx context.Context, conversationID string, name string) (app.ConversationSnapshot, error)
 	SendTextMessage(ctx context.Context, conversationID string, body string) (app.MessageSnapshot, error)
-	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error)
+	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader, localPath string) (app.TransferSnapshot, error)
 	RegisterLocalFile(ctx context.Context, path string) (app.LocalFileSnapshot, error)
 	PickLocalFile(ctx context.Context) (app.LocalFileSnapshot, error)
 	SendAcceleratedFile(ctx context.Context, conversationID string, localFileID string) (app.TransferSnapshot, error)
@@ -165,7 +165,7 @@ func (b *Bridge) SendFilePath(ctx context.Context, conversationID string, path s
 	if err != nil {
 		return app.TransferSnapshot{}, err
 	}
-	return service.SendFile(ctx, conversationID, info.Name(), info.Size(), file)
+	return service.SendFile(ctx, conversationID, info.Name(), info.Size(), file, path)
 }
 
 func (b *Bridge) PickLocalFile(ctx context.Context) (app.LocalFileSnapshot, error) {

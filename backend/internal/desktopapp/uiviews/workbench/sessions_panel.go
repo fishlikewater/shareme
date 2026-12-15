@@ -141,15 +141,15 @@ func sessionRow(item SessionItem) {
 // sessionMenuToggle 绘制行尾「···」按钮：点击弹出与右键一致的持久
 // 浮层菜单（再点收起），a11y 名对齐 v3「{会话名} 操作」。
 func sessionMenuToggle(item SessionItem) {
-	ui.ButtonBase().
+	btn := ui.ButtonBase().
 		Label(SessionLabel(item)+" 操作").
 		Style(
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			rowHoverAttr(),
-		).
-		OnPointer(onMenuTogglePress).
+		)
+	btn.OnPointer(func(ev ui.PointerEvent) { onMenuTogglePress(btn, ev) }).
 		OnClick(func() {
-			toggleContextMenu(contextMenuState{kind: "session", id: item.ConversationID}, menuToggleAnchor())
+			toggleContextMenu(contextMenuState{kind: "session", id: item.ConversationID, toggle: true}, menuToggleAnchor())
 		}).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(secondaryColor))

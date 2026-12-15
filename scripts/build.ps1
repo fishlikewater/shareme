@@ -7,12 +7,13 @@
       Use for local release prep.
     - Single-platform CI mode (-Platform): builds and packages one platform only.
       Windows produces a single Inno Setup installer (shareme-setup-<version>.exe);
-      other platforms build desktop + archive.
+      macOS/Linux packages are built on their own runners via scripts/build.sh
+      (Linux publishes only the .deb package).
       Use in GitHub Actions matrix jobs.
 .PARAMETER Platform
   Single platform for CI mode. When set, ignores -DesktopPlatforms.
-  Values: windows/amd64, linux/amd64, linux/arm64.
-  (macOS 产物按芯片在 macOS runner 上用 scripts/build.sh 打包。)
+  Values: windows/amd64.
+  (macOS 产物按芯片、Linux deb 均在对应 runner 上用 scripts/build.sh 打包。)
   windows/arm64 has no release artifact; Windows ARM64 runs the x64 build.
 .PARAMETER SkipPackage
   Build but skip packaging step.
@@ -24,7 +25,6 @@
 
   # CI: single platform
   .\scripts\build.ps1 -Platform windows/amd64
-  .\scripts\build.ps1 -Platform linux/arm64
 #>
 
 param(
@@ -116,37 +116,9 @@ function Invoke-Package {
         return
     }
 
-    $platformMap = @{
-        "linux/amd64"      = @{ Name = "shareme-linux-amd64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
-        "linux/arm64"      = @{ Name = "shareme-linux-arm64";      Ext = ".tar.gz"; Desktop = "dist\bin\shareme" }
-    }
-
-    $info = $platformMap[$P]
-    if (-not $info) {
-        throw "Unknown platform for packaging: $P"
-    }
-
-    $pkgDir = "$ProjectDir\dist\package\$($info.Name)"
-
-    New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
-
-    if (Test-Path $info.Desktop) {
-        Copy-Item -Recurse -Force -LiteralPath $info.Desktop -Destination "$pkgDir\"
-    } else {
-        throw "Desktop artifact not found: $($info.Desktop)"
-    }
-
-    $archive = "$releaseDir\$($info.Name)$($info.Ext)"
-    Write-Host "Packaging $archive ..."
-
-    if ($P.StartsWith("linux")) {
-        & tar -czf $archive -C $pkgDir .
-        if ($LASTEXITCODE -ne 0) { throw "tar failed" }
-    } else {
-        Compress-Archive -Path "$pkgDir\*" -DestinationPath $archive -Force
-    }
-
-    Write-Host "Package created: $archive"
+    # Linux only publishes a .deb and is packaged on Linux runners via scripts/build.sh;
+    # macOS dmg packages are also built on macOS runners via scripts/build.sh.
+    throw "Packaging for $P is not supported by scripts/build.ps1; use scripts/build.sh on the target platform"
 }
 
 # --- Main ---

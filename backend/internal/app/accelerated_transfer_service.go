@@ -97,6 +97,7 @@ func (s *RuntimeService) SendAcceleratedFile(
 	message := session.NewService().NewTextMessage(conversation.ConversationID, lease.DisplayName)
 	message.Direction = "outgoing"
 	message.Kind = "file"
+	message.LocalPath = lease.Path
 
 	transferRecord := domain.Transfer{
 		TransferID:       newRandomID("transfer"),
@@ -487,7 +488,7 @@ func (s *RuntimeService) sendLeaseViaStandardPath(
 		return TransferSnapshot{}, err
 	}
 	defer file.Close()
-	return s.SendFile(ctx, conversationID, lease.DisplayName, lease.Size, file)
+	return s.SendFile(ctx, conversationID, lease.DisplayName, lease.Size, file, lease.Path)
 }
 
 func (s *RuntimeService) failOutgoingAcceleratedTransfer(

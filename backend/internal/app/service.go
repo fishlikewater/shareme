@@ -169,7 +169,7 @@ type Service interface {
 	AcceptPairing(ctx context.Context, pairingID string) (PairingSnapshot, error)
 	RejectPairing(ctx context.Context, pairingID string) (PairingSnapshot, error)
 	SendTextMessage(ctx context.Context, conversationID string, body string) (MessageSnapshot, error)
-	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (TransferSnapshot, error)
+	SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader, localPath string) (TransferSnapshot, error)
 	PickLocalFile(ctx context.Context) (LocalFileSnapshot, error)
 	SendAcceleratedFile(ctx context.Context, conversationID string, localFileID string) (TransferSnapshot, error)
 	ListMessageHistory(ctx context.Context, conversationID string, beforeCursor string) (MessageHistoryPageSnapshot, error)
@@ -1081,6 +1081,7 @@ func (s *RuntimeService) SendFile(
 	fileName string,
 	fileSize int64,
 	content io.Reader,
+	localPath string,
 ) (TransferSnapshot, error) {
 	if s.transport == nil {
 		return TransferSnapshot{}, fmt.Errorf("peer transport not configured")
@@ -1102,6 +1103,7 @@ func (s *RuntimeService) SendFile(
 	message := session.NewService().NewTextMessage(conversation.ConversationID, filepath.Base(fileName))
 	message.Direction = "outgoing"
 	message.Kind = "file"
+	message.LocalPath = localPath
 
 	transferRecord := domain.Transfer{
 		TransferID:       newRandomID("transfer"),
@@ -2635,10 +2637,13 @@ func authorizeCallerFingerprint(expected string, actual string, role string) err
 }
 
 func resolveMessageFilePath(message domain.Message, downloadDir string) string {
-	if message.Kind != "file" || message.Direction != "incoming" {
+	if message.Kind != "file" {
 		return ""
 	}
-	return filepath.Join(downloadDir, message.Body)
+	if message.Direction == "incoming" {
+		return filepath.Join(downloadDir, message.Body)
+	}
+	return strings.TrimSpace(message.LocalPath)
 }
 
 func fileExists(path string) bool {

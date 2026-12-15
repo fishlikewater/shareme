@@ -372,9 +372,68 @@ func extractArtifact(archivePath, destination string) error {
 		return extractDMG(archivePath, destination)
 	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
 		return extractTarGz(archivePath, destination)
+	case strings.HasSuffix(lower, ".deb"):
+		return extractDeb(archivePath, destination)
 	default:
 		return fmt.Errorf("不支持的更新包格式: %s", filepath.Base(archivePath))
 	}
+}
+
+func extractDeb(archivePath, destination string) error {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("打开更新包失败: %w", err)
+	}
+	defer file.Close()
+
+	magic := make([]byte, 8)
+	if _, err := io.ReadFull(file, magic); err != nil || string(magic) != "!<arch>\n" {
+		return fmt.Errorf("更新包格式无效: %s", filepath.Base(archivePath))
+	}
+	for {
+		header := make([]byte, 60)
+		if _, err := io.ReadFull(file, header); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return fmt.Errorf("读取更新包目录失败: %w", err)
+		}
+		if string(header[58:60]) != "`\n" {
+			return fmt.Errorf("更新包格式无效: %s", filepath.Base(archivePath))
+		}
+		name := strings.TrimSuffix(strings.TrimSpace(string(header[0:16])), "/")
+		size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
+		if err != nil || size < 0 {
+			return fmt.Errorf("更新包目录项无效: %s", name)
+		}
+		if name == "data.tar.gz" {
+			gzReader, err := gzip.NewReader(io.LimitReader(file, size))
+			if err != nil {
+				return fmt.Errorf("解压更新包失败: %w", err)
+			}
+			extractErr := extractTarStream(tar.NewReader(gzReader), destination)
+			closeErr := gzReader.Close()
+			if extractErr != nil {
+				return extractErr
+			}
+			if closeErr != nil {
+				return fmt.Errorf("解压更新包失败: %w", closeErr)
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, "data.tar") {
+			return fmt.Errorf("不支持的更新包压缩格式: %s", name)
+		}
+		if _, err := io.CopyN(io.Discard, file, size); err != nil {
+			return fmt.Errorf("读取更新包目录失败: %w", err)
+		}
+		if size%2 == 1 {
+			if _, err := file.Seek(1, io.SeekCurrent); err != nil {
+				return fmt.Errorf("读取更新包目录失败: %w", err)
+			}
+		}
+	}
+	return fmt.Errorf("更新包缺少 data.tar.gz: %s", filepath.Base(archivePath))
 }
 
 func extractZip(archivePath, destination string) error {
@@ -443,7 +502,10 @@ func extractTarGz(archivePath, destination string) error {
 		return fmt.Errorf("解压更新包失败: %w", err)
 	}
 	defer gzReader.Close()
-	reader := tar.NewReader(gzReader)
+	return extractTarStream(tar.NewReader(gzReader), destination)
+}
+
+func extractTarStream(reader *tar.Reader, destination string) error {
 	for {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {

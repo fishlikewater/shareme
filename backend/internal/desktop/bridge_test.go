@@ -22,7 +22,7 @@ type fakeRuntimeCommands struct {
 	createConversationFunc  func(context.Context, string, string) (app.ConversationSnapshot, error)
 	setConversationNameFunc func(context.Context, string, string) (app.ConversationSnapshot, error)
 	sendTextFunc            func(context.Context, string, string) (app.MessageSnapshot, error)
-	sendFileFunc            func(context.Context, string, string, int64, io.Reader) (app.TransferSnapshot, error)
+	sendFileFunc            func(context.Context, string, string, int64, io.Reader, string) (app.TransferSnapshot, error)
 	registerLocalFileFunc   func(context.Context, string) (app.LocalFileSnapshot, error)
 	pickLocalFileFunc       func(context.Context) (app.LocalFileSnapshot, error)
 	sendAcceleratedFunc     func(context.Context, string, string) (app.TransferSnapshot, error)
@@ -82,8 +82,8 @@ func (f *fakeRuntimeCommands) SendTextMessage(ctx context.Context, conversationI
 	return f.sendTextFunc(ctx, conversationID, body)
 }
 
-func (f *fakeRuntimeCommands) SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error) {
-	return f.sendFileFunc(ctx, conversationID, fileName, fileSize, content)
+func (f *fakeRuntimeCommands) SendFile(ctx context.Context, conversationID string, fileName string, fileSize int64, content io.Reader, localPath string) (app.TransferSnapshot, error) {
+	return f.sendFileFunc(ctx, conversationID, fileName, fileSize, content, localPath)
 }
 
 func (f *fakeRuntimeCommands) RegisterLocalFile(ctx context.Context, path string) (app.LocalFileSnapshot, error) {
@@ -257,12 +257,15 @@ func TestBridgeSendFileUsesNativeDialogAndStreamsLocalFile(t *testing.T) {
 
 	bridge := NewBridge(func() RuntimeCommands {
 		return &fakeRuntimeCommands{
-			sendFileFunc: func(_ context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error) {
+			sendFileFunc: func(_ context.Context, conversationID string, fileName string, fileSize int64, content io.Reader, localPath string) (app.TransferSnapshot, error) {
 				if conversationID != "conv-1" {
 					t.Fatalf("unexpected conversation id: %s", conversationID)
 				}
 				if fileName != "demo.txt" || fileSize != 5 {
 					t.Fatalf("unexpected file metadata: %s %d", fileName, fileSize)
+				}
+				if localPath != path {
+					t.Fatalf("localPath = %q, want %q", localPath, path)
 				}
 				if _, ok := content.(*os.File); !ok {
 					t.Fatalf("expected direct os.File reader, got %T", content)
@@ -297,12 +300,15 @@ func TestBridgeSendFilePathStreamsDroppedLocalFileWithoutDialog(t *testing.T) {
 
 	bridge := NewBridge(func() RuntimeCommands {
 		return &fakeRuntimeCommands{
-			sendFileFunc: func(_ context.Context, conversationID string, fileName string, fileSize int64, content io.Reader) (app.TransferSnapshot, error) {
+			sendFileFunc: func(_ context.Context, conversationID string, fileName string, fileSize int64, content io.Reader, localPath string) (app.TransferSnapshot, error) {
 				if conversationID != "conv-1" {
 					t.Fatalf("unexpected conversation id: %s", conversationID)
 				}
 				if fileName != "drop.txt" || fileSize != 4 {
 					t.Fatalf("unexpected file metadata: %s %d", fileName, fileSize)
+				}
+				if localPath != path {
+					t.Fatalf("localPath = %q, want %q", localPath, path)
 				}
 				body, err := io.ReadAll(content)
 				if err != nil {
@@ -449,7 +455,7 @@ func TestBridgeSendFilePropagatesRuntimeError(t *testing.T) {
 	runtimeErr := errors.New("send failed")
 	bridge := NewBridge(func() RuntimeCommands {
 		return &fakeRuntimeCommands{
-			sendFileFunc: func(context.Context, string, string, int64, io.Reader) (app.TransferSnapshot, error) {
+			sendFileFunc: func(context.Context, string, string, int64, io.Reader, string) (app.TransferSnapshot, error) {
 				return app.TransferSnapshot{}, runtimeErr
 			},
 		}

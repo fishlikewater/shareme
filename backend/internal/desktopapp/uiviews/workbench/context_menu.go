@@ -9,42 +9,50 @@ import (
 	"shareme/backend/internal/desktopapp/uiviews/store"
 )
 
-// contextMenuState 描述应用内持久上下文菜单的目标与打开坐标。
-// 用户反馈：右键菜单不要自动消失——菜单不挂在会因重绘/点外关闭的
-// PopoverMenu 层上，而是由本包信号驱动的根级浮层，仅在选中菜单项、
-// 再次点击「···」、按 Esc 或打开另一目标的菜单时关闭/替换。
+// contextMenuState 描述应用内上下文菜单的目标与打开坐标。
+// 菜单状态由根级信号驱动（跨列表/存储刷新保持打开），渲染在 PopoverBase
+// 浮层上：点击菜单外部或按 Esc 由浮层关闭，外部点击继续落到原元素上。
 type contextMenuState struct {
-	kind string // session | device | file
-	id   string // conversationID / deviceID / messageID
-	path string // 文件消息的本地落地路径
-	x, y float32
+	kind   string // session | device | file
+	id     string // conversationID / deviceID / messageID
+	path   string // 文件消息的本地落地路径
+	x, y   float32
+	toggle bool // 由行尾「···」打开：以按钮矩形作为浮层锚点，再点按钮由锚点免于点外关闭
 }
 
 var activeContextMenu = ui.NewSignal(contextMenuState{})
+var contextMenuOpen = ui.NewSignal(false)
 
-func closeContextMenu() { activeContextMenu.Set(contextMenuState{}) }
+func closeContextMenu() {
+	contextMenuOpen.Set(false)
+	activeContextMenu.Set(contextMenuState{})
+}
 
 func openContextMenuAt(m contextMenuState, at ui.Point) {
 	m.x, m.y = at.X, at.Y
 	activeContextMenu.Set(m)
+	contextMenuOpen.Set(true)
 }
 
 func toggleContextMenu(m contextMenuState, at ui.Point) {
 	cur := activeContextMenu.Get()
-	if cur.kind == m.kind && cur.id == m.id && cur.path == m.path {
+	if contextMenuOpen.Get() && cur.kind == m.kind && cur.id == m.id && cur.path == m.path {
 		closeContextMenu()
 		return
 	}
 	openContextMenuAt(m, at)
 }
 
-// menuTogglePressPoint 记录最近一次「···」按下的窗口坐标（OnClick 不带坐标）。
+// menuTogglePressPoint / menuToggleButtonRect 记录最近一次「···」按下的
+// 窗口坐标与按钮矩形（OnClick 不带坐标，浮层以按钮矩形为锚点）。
 var menuTogglePressPoint ui.Point
+var menuToggleButtonRect ui.Rect
 
-// onMenuTogglePress 挂在「···」按钮的 OnPointer 上，先于 OnClick 记录按点。
-func onMenuTogglePress(ev ui.PointerEvent) {
+// onMenuTogglePress 挂在「···」按钮的 OnPointer 上，先于 OnClick 记录按点与按钮矩形。
+func onMenuTogglePress(el ui.Element, ev ui.PointerEvent) {
 	if ev.Kind == ui.PointerPress && ev.Button == 0 {
 		menuTogglePressPoint = ev.Window
+		menuToggleButtonRect = el.Bounds()
 	}
 }
 
@@ -165,50 +173,70 @@ func contextMenuCoords(m contextMenuState, itemCount int) (float32, float32) {
 }
 
 // contextMenuOverlay 绘制活动上下文菜单。挂载在窗口根容器（View 与
-// 独立面板测试脚手架），不参与文档流，打开/关闭不推挤任何布局。
+// 独立面板测试脚手架），以 PopoverBase 浮层显示：点击菜单外部或按
+// Esc 关闭，打开/关闭不推挤任何布局。
 func contextMenuOverlay() {
-	ui.Shortcut(0, ui.KeyEscape, func() {
-		if activeContextMenu.Get().kind != "" {
-			closeContextMenu()
+	ui.DynamicOn(func() contextMenuState {
+		if !contextMenuOpen.Get() {
+			return contextMenuState{}
 		}
-	})
-	ui.Show(func() bool { return activeContextMenu.Get().kind != "" }, func() {
 		m := activeContextMenu.Get()
+		if m.kind == "" {
+			return contextMenuState{}
+		}
+		return m
+	}, func(m contextMenuState) {
+		if m.kind == "" {
+			return
+		}
 		items := contextMenuItems(m)
-		x, y := contextMenuCoords(m, len(items))
-		ui.Column().
-			Label("上下文菜单").
-			Style(append(menuPanelAttrs(),
-				s.Padding(4),
+		anchorRect := ui.Rect{W: 1, H: 1}
+		if m.toggle && menuToggleButtonRect.W > 0 {
+			anchorRect = menuToggleButtonRect
+		} else {
+			x, y := contextMenuCoords(m, len(items))
+			anchorRect.X, anchorRect.Y = x, y-1
+		}
+		anchor := ui.Box().
+			Style(
 				s.Position(s.Absolute),
-				s.Left(x),
-				s.Top(y),
-			)...).
-			Children(func() {
-				for _, it := range items {
-					item := it
-					ui.ButtonBase().
-						Label(item.label).
-						Style(append(menuItemAttrs(),
-							s.Width(s.Fill),
-							s.Align(s.Start),
-							s.Hover(s.Background(hoverBg)),
-						)...).
-						OnClick(func() {
-							closeContextMenu()
-							if item.action != nil {
-								item.action()
-							}
-						}).
-						Children(func() {
-							color := textColor
-							if item.danger {
-								color = errorColor
-							}
-							ui.Text(item.label).
-								Style(s.FontSize(13), s.TextColor(color), s.MaxLines(1))
-						})
-				}
-			})
+				s.Left(anchorRect.X),
+				s.Top(anchorRect.Y),
+				s.Width(anchorRect.W),
+				s.Height(anchorRect.H),
+			)
+		ui.PopoverBase(anchor, contextMenuOpen, func(panel ui.Element) {
+			panel.Label("上下文菜单").
+				Style(append(menuPanelAttrs(),
+					s.Width(168),
+					s.Padding(4),
+				)...).
+				Children(func() {
+					for _, it := range items {
+						item := it
+						ui.ButtonBase().
+							Label(item.label).
+							Style(append(menuItemAttrs(),
+								s.Width(s.Fill),
+								s.Align(s.Start),
+								s.Hover(s.Background(hoverBg)),
+							)...).
+							OnClick(func() {
+								closeContextMenu()
+								if item.action != nil {
+									item.action()
+								}
+							}).
+							Children(func() {
+								color := textColor
+								if item.danger {
+									color = errorColor
+								}
+								ui.Text(item.label).
+									Style(s.FontSize(13), s.TextColor(color), s.MaxLines(1))
+							})
+					}
+				})
+		}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 0})
 	})
 }

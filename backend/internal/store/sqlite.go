@@ -39,7 +39,7 @@ func Open(dsn string) (*DB, error) {
 		`create table if not exists local_device (device_id text primary key, device_name text not null, public_key_pem text not null, private_key_pem text not null, created_at text not null);`,
 		`create table if not exists trusted_peers (device_id text primary key, device_name text not null, pinned_fingerprint text not null, remark_name text not null default '', trusted integer not null, updated_at text not null);`,
 		`create table if not exists conversations (conversation_id text primary key, peer_device_id text not null, name text not null default '', updated_at text not null);`,
-		`create table if not exists messages (message_id text primary key, conversation_id text not null, direction text not null default 'outgoing', kind text not null, body text not null, status text not null, created_at text not null);`,
+		`create table if not exists messages (message_id text primary key, conversation_id text not null, direction text not null default 'outgoing', kind text not null, body text not null, status text not null, created_at text not null, local_path text not null default '');`,
 		`create index if not exists idx_messages_conversation_created_message on messages (conversation_id, created_at desc, message_id desc);`,
 		`create table if not exists transfers (transfer_id text primary key, message_id text not null, file_name text not null, file_size integer not null, state text not null, direction text not null default 'outgoing', bytes_transferred integer not null default 0, created_at text not null);`,
 	}
@@ -52,6 +52,10 @@ func Open(dsn string) (*DB, error) {
 	}
 
 	if _, err := raw.Exec(`alter table messages add column direction text not null default 'outgoing'`); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		_ = raw.Close()
+		return nil, err
+	}
+	if _, err := raw.Exec(`alter table messages add column local_path text not null default ''`); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 		_ = raw.Close()
 		return nil, err
 	}
@@ -529,15 +533,16 @@ func (db *DB) MarkConversationRead(conversationID string) (time.Time, error) {
 
 func (db *DB) SaveMessage(message domain.Message) error {
 	_, err := db.raw.Exec(
-		`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at)
-		values (?, ?, ?, ?, ?, ?, ?)
+		`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at, local_path)
+		values (?, ?, ?, ?, ?, ?, ?, ?)
 		on conflict(message_id) do update set
 			conversation_id = excluded.conversation_id,
 			direction = excluded.direction,
 			kind = excluded.kind,
 			body = excluded.body,
 			status = excluded.status,
-			created_at = excluded.created_at`,
+			created_at = excluded.created_at,
+			local_path = excluded.local_path`,
 		message.MessageID,
 		message.ConversationID,
 		message.Direction,
@@ -545,6 +550,7 @@ func (db *DB) SaveMessage(message domain.Message) error {
 		message.Body,
 		message.Status,
 		formatTime(message.CreatedAt),
+		message.LocalPath,
 	)
 	return err
 }
@@ -556,15 +562,16 @@ func (db *DB) SaveMessageWithTransfer(message domain.Message, transfer domain.Tr
 	}
 
 	if _, err := tx.Exec(
-		`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at)
-		values (?, ?, ?, ?, ?, ?, ?)
+		`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at, local_path)
+		values (?, ?, ?, ?, ?, ?, ?, ?)
 		on conflict(message_id) do update set
 			conversation_id = excluded.conversation_id,
 			direction = excluded.direction,
 			kind = excluded.kind,
 			body = excluded.body,
 			status = excluded.status,
-			created_at = excluded.created_at`,
+			created_at = excluded.created_at,
+			local_path = excluded.local_path`,
 		message.MessageID,
 		message.ConversationID,
 		message.Direction,
@@ -572,6 +579,7 @@ func (db *DB) SaveMessageWithTransfer(message domain.Message, transfer domain.Tr
 		message.Body,
 		message.Status,
 		formatTime(message.CreatedAt),
+		message.LocalPath,
 	); err != nil {
 		_ = tx.Rollback()
 		return err
@@ -602,7 +610,7 @@ func (db *DB) SaveMessageWithTransfer(message domain.Message, transfer domain.Tr
 
 func (db *DB) ListMessages(conversationID string) ([]domain.Message, error) {
 	rows, err := db.raw.Query(
-		`select message_id, conversation_id, direction, kind, body, status, created_at
+		`select message_id, conversation_id, direction, kind, body, status, created_at, local_path
 		from messages
 		where conversation_id = ?
 		order by created_at asc`,
@@ -625,6 +633,7 @@ func (db *DB) ListMessages(conversationID string) ([]domain.Message, error) {
 			&message.Body,
 			&message.Status,
 			&createdAt,
+			&message.LocalPath,
 		); err != nil {
 			return nil, err
 		}
@@ -648,7 +657,7 @@ func (db *DB) listMessagesPage(conversationID string, before domain.MessageBound
 		limit = 10
 	}
 
-	query := `select message_id, conversation_id, direction, kind, body, status, created_at
+	query := `select message_id, conversation_id, direction, kind, body, status, created_at, local_path
 		from messages
 		where conversation_id = ?`
 	args := []any{conversationID}
@@ -688,6 +697,7 @@ func (db *DB) listMessagesPage(conversationID string, before domain.MessageBound
 			&message.Body,
 			&message.Status,
 			&createdAt,
+			&message.LocalPath,
 		); err != nil {
 			return nil, false, domain.MessageBoundary{}, err
 		}
@@ -725,7 +735,7 @@ func (db *DB) SearchMessages(conversationID string, query string, limit int) ([]
 	}
 	pattern := "%" + escapeLikePattern(query) + "%"
 	rows, err := db.raw.Query(
-		`select message_id, conversation_id, direction, kind, body, status, created_at
+		`select message_id, conversation_id, direction, kind, body, status, created_at, local_path
 		from messages
 		where conversation_id = ? and body like ? escape '\'
 		order by created_at desc, message_id desc
@@ -751,6 +761,7 @@ func (db *DB) SearchMessages(conversationID string, query string, limit int) ([]
 			&message.Body,
 			&message.Status,
 			&createdAt,
+			&message.LocalPath,
 		); err != nil {
 			return nil, err
 		}
@@ -894,15 +905,16 @@ func (db *DB) PersistTransferOutcome(message *domain.Message, transfer domain.Tr
 
 	if message != nil {
 		if _, err := tx.Exec(
-			`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at)
-			values (?, ?, ?, ?, ?, ?, ?)
+			`insert into messages (message_id, conversation_id, direction, kind, body, status, created_at, local_path)
+			values (?, ?, ?, ?, ?, ?, ?, ?)
 			on conflict(message_id) do update set
 				conversation_id = excluded.conversation_id,
 				direction = excluded.direction,
 				kind = excluded.kind,
 				body = excluded.body,
 				status = excluded.status,
-				created_at = excluded.created_at`,
+				created_at = excluded.created_at,
+				local_path = excluded.local_path`,
 			message.MessageID,
 			message.ConversationID,
 			message.Direction,
@@ -910,6 +922,7 @@ func (db *DB) PersistTransferOutcome(message *domain.Message, transfer domain.Tr
 			message.Body,
 			message.Status,
 			formatTime(message.CreatedAt),
+			message.LocalPath,
 		); err != nil {
 			_ = tx.Rollback()
 			return err

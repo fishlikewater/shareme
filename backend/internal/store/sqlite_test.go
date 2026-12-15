@@ -411,6 +411,66 @@ func TestOpenBackfillsLegacyTransferDirectionFromMessage(t *testing.T) {
 	}
 }
 
+func TestMessageLocalPathRoundTrip(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "shareme.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	conversation, err := db.EnsureConversation("peer-1")
+	if err != nil {
+		t.Fatalf("ensure conversation: %v", err)
+	}
+	createdAt := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	message := domain.Message{
+		MessageID:      "msg-local",
+		ConversationID: conversation.ConversationID,
+		Direction:      "outgoing",
+		Kind:           "file",
+		Body:           "report.pdf",
+		Status:         "sending",
+		CreatedAt:      createdAt,
+		LocalPath:      "/home/user/report.pdf",
+	}
+	transfer := domain.Transfer{
+		TransferID:       "tr-local",
+		MessageID:        message.MessageID,
+		FileName:         message.Body,
+		FileSize:         10,
+		State:            "sending",
+		Direction:        "outgoing",
+		BytesTransferred: 0,
+		CreatedAt:        createdAt,
+	}
+	if err := db.SaveMessageWithTransfer(message, transfer); err != nil {
+		t.Fatalf("SaveMessageWithTransfer: %v", err)
+	}
+
+	listed, err := db.ListMessages(conversation.ConversationID)
+	if err != nil || len(listed) != 1 || listed[0].LocalPath != message.LocalPath {
+		t.Fatalf("ListMessages = %#v, err = %v", listed, err)
+	}
+	page, _, _, err := db.ListMessagesPage(conversation.ConversationID, domain.MessageBoundary{}, 10)
+	if err != nil || len(page) != 1 || page[0].LocalPath != message.LocalPath {
+		t.Fatalf("ListMessagesPage = %#v, err = %v", page, err)
+	}
+	hits, err := db.SearchMessages(conversation.ConversationID, "report", 10)
+	if err != nil || len(hits) != 1 || hits[0].LocalPath != message.LocalPath {
+		t.Fatalf("SearchMessages = %#v, err = %v", hits, err)
+	}
+
+	message.Status = "sent"
+	transfer.State = "done"
+	transfer.BytesTransferred = 10
+	if err := db.PersistTransferOutcome(&message, transfer); err != nil {
+		t.Fatalf("PersistTransferOutcome: %v", err)
+	}
+	listed, err = db.ListMessages(conversation.ConversationID)
+	if err != nil || len(listed) != 1 || listed[0].LocalPath != message.LocalPath || listed[0].Status != "sent" {
+		t.Fatalf("ListMessages after outcome = %#v, err = %v", listed, err)
+	}
+}
+
 func TestSaveMessageWithTransferRollsBackWhenTransferInsertFails(t *testing.T) {
 	db, err := Open("file::memory:?cache=shared")
 	if err != nil {

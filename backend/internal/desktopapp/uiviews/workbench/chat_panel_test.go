@@ -3,6 +3,7 @@ package workbench
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -557,6 +558,55 @@ func TestFileCardsRenderStates(t *testing.T) {
 	}
 	if hasExactText(tester, "[文件] 演示文档.pdf") {
 		t.Fatalf("file message must render card title, not text placeholder")
+	}
+}
+
+// TestFileMessageContextMenuRevealsInFileManager 锁定文件消息右键菜单：
+// 本地存在的文件可按平台文案在系统文件管理器中打开。
+func TestFileMessageContextMenuRevealsInFileManager(t *testing.T) {
+	tester := setupFileChat(t)
+	var revealed []string
+	SetHooks(Hooks{OnRevealInExplorer: func(path string) { revealed = append(revealed, path) }})
+	defer SetHooks(Hooks{})
+
+	rightClickLabel(t, tester, "照片.jpg")
+	label := "在文件资源管理器中打开"
+	if runtime.GOOS == "darwin" {
+		label = "在访达中显示"
+	} else if runtime.GOOS != "windows" {
+		label = "在文件管理器中打开"
+	}
+	if !hasExactText(tester, label) {
+		t.Fatalf("file context menu item %q missing, texts=%q", label, tester.Texts())
+	}
+	if err := tester.Click(label); err != nil {
+		t.Fatalf("click reveal item: %v", err)
+	}
+	tester.Frame()
+	if len(revealed) != 1 || revealed[0] != "/downloads/照片.jpg" {
+		t.Fatalf("OnRevealInExplorer = %v, want [/downloads/照片.jpg]", revealed)
+	}
+	if hasExactText(tester, label) {
+		t.Fatalf("menu must close after choosing reveal, texts=%q", tester.Texts())
+	}
+}
+
+// TestFileMessageContextMenuHiddenWhenUnavailable 文件已移除或无本地落地
+// 路径时不出现「打开位置」菜单。
+func TestFileMessageContextMenuHiddenWhenUnavailable(t *testing.T) {
+	tester := setupFileChat(t)
+
+	rightClickLabel(t, tester, "已删除.txt")
+	if _, ok := tester.Find("上下文菜单"); ok {
+		t.Fatalf("no context menu must open for removed file, texts=%q", tester.Texts())
+	}
+	closeContextMenu()
+	tester.Frame()
+
+	// 出站文件无落地路径，同样不提供。
+	rightClickLabel(t, tester, "演示文档.pdf")
+	if _, ok := tester.Find("上下文菜单"); ok {
+		t.Fatalf("no context menu must open for file without local path, texts=%q", tester.Texts())
 	}
 }
 

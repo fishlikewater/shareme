@@ -150,13 +150,17 @@ func deviceRow(item DeviceItem) {
 	st := store.Default()
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
-		PopoverMenu(func(m *ui.Menu) { buildDeviceMenu(m, item) }).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
 				Children(func() {
 					ui.ButtonBase().
 						Label(fmt.Sprintf("%s，已配对，%d 个会话", item.DisplayName, item.SessionCount)).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Button == 1 {
+								openContextMenuAt(contextMenuState{kind: "device", id: item.DeviceID}, ev.Window)
+							}
+						}).
 						OnClick(func() {
 							activeDeviceID.Set(item.DeviceID)
 						}).
@@ -196,27 +200,8 @@ func deviceRow(item DeviceItem) {
 		})
 }
 
-// buildDeviceMenu 填充设备行浮层菜单（右键与「···」共用）。
-func buildDeviceMenu(m *ui.Menu, item DeviceItem) {
-	m.Style(menuPanelAttrs()...)
-	m.ItemStyle(menuItemAttrs()...)
-	m.Item("备注").OnClick(func() {
-		openPeerRenameForDevice(item.DeviceID)
-	})
-	pinLabel := "置顶"
-	if item.Pinned {
-		pinLabel = "取消置顶"
-	}
-	m.Item(pinLabel).Checked(item.Pinned).OnClick(func() {
-		togglePeerPinned(item)
-	})
-	m.Item("删除设备").Danger().OnClick(func() {
-		openDeletePeerForDevice(item.DeviceID)
-	})
-}
-
-// deviceMenuToggle 绘制行尾「···」按钮：点击弹出行浮层菜单，
-// a11y 名对齐 v3「{设备名} 操作」。
+// deviceMenuToggle 绘制行尾「···」按钮：点击弹出行持久浮层菜单
+// （再点收起），a11y 名对齐 v3「{设备名} 操作」。
 func deviceMenuToggle(item DeviceItem) {
 	ui.ButtonBase().
 		Label(item.DisplayName+" 操作").
@@ -224,10 +209,10 @@ func deviceMenuToggle(item DeviceItem) {
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			rowHoverAttr(),
 		).
-		PopoverMenuButton(
-			func(m *ui.Menu) { buildDeviceMenu(m, item) },
-			ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}},
-		).
+		OnPointer(onMenuTogglePress).
+		OnClick(func() {
+			toggleContextMenu(contextMenuState{kind: "device", id: item.DeviceID}, menuToggleAnchor())
+		}).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(mutedColor))
 		})

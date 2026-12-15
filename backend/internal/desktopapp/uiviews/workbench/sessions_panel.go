@@ -96,7 +96,6 @@ func sessionItemsSource(st *store.Store) func() []SessionItem {
 func sessionRow(item SessionItem) {
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
-		PopoverMenu(func(m *ui.Menu) { buildSessionMenu(m, item) }).
 		Children(func() {
 			ui.Row().
 				Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Center)).
@@ -117,6 +116,11 @@ func sessionRow(item SessionItem) {
 							}),
 							rowHoverAttr(),
 						).
+						OnPointer(func(ev ui.PointerEvent) {
+							if ev.Kind == ui.PointerPress && ev.Button == 1 {
+								openContextMenuAt(contextMenuState{kind: "session", id: item.ConversationID}, ev.Window)
+							}
+						}).
 						OnClick(func() {
 							selectSessionByID(item.ConversationID)
 						}).
@@ -134,20 +138,8 @@ func sessionRow(item SessionItem) {
 		})
 }
 
-// buildSessionMenu 填充会话行浮层菜单（右键与「···」共用）。
-func buildSessionMenu(m *ui.Menu, item SessionItem) {
-	m.Style(menuPanelAttrs()...)
-	m.ItemStyle(menuItemAttrs()...)
-	m.Item("重命名会话").OnClick(func() {
-		openRenameDialogForID(store.Default(), item.ConversationID)
-	})
-	m.Item("删除会话").Danger().OnClick(func() {
-		openDeleteConversationConfirm(store.Default(), item.ConversationID)
-	})
-}
-
-// sessionMenuToggle 绘制行尾「···」按钮：点击弹出与右键一致的浮层菜单，
-// a11y 名对齐 v3「{会话名} 操作」。
+// sessionMenuToggle 绘制行尾「···」按钮：点击弹出与右键一致的持久
+// 浮层菜单（再点收起），a11y 名对齐 v3「{会话名} 操作」。
 func sessionMenuToggle(item SessionItem) {
 	ui.ButtonBase().
 		Label(SessionLabel(item)+" 操作").
@@ -155,10 +147,10 @@ func sessionMenuToggle(item SessionItem) {
 			s.PaddingX(4), s.PaddingY(4), s.Radius(8),
 			rowHoverAttr(),
 		).
-		PopoverMenuButton(
-			func(m *ui.Menu) { buildSessionMenu(m, item) },
-			ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}},
-		).
+		OnPointer(onMenuTogglePress).
+		OnClick(func() {
+			toggleContextMenu(contextMenuState{kind: "session", id: item.ConversationID}, menuToggleAnchor())
+		}).
 		Children(func() {
 			ui.Text("···").Style(s.FontSize(12), s.TextColor(secondaryColor))
 		})

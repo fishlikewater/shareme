@@ -941,7 +941,7 @@ func fileMessageCard(message ChatMessage) {
 			ui.Show(func() bool { return selectionMode.Get() }, func() {
 				chatSelectToggle(message)
 			})
-			ui.Column().
+			card := ui.Column().
 				Group().
 				Style(s.Width(340), s.Gap(4),
 					s.PaddingX(12), s.PaddingY(8), s.Radius(10),
@@ -1021,7 +1021,19 @@ func fileMessageCard(message ChatMessage) {
 								}))
 						})
 				})
+			if fileMessageRevealable(message) {
+				card.OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress && ev.Button == 1 {
+						openContextMenuAt(contextMenuState{kind: "file", id: message.MessageID, path: message.FilePath}, ev.Window)
+					}
+				})
+			}
 		})
+}
+
+// fileMessageRevealable 报告文件消息是否可定位本地文件：仅本地已落地且存在。
+func fileMessageRevealable(message ChatMessage) bool {
+	return message.Kind == "file" && message.FilePath != "" && message.FileExists
 }
 
 // chatMessageLabelText 文件卡片标题：空正文回退「[文件]」。

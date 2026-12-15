@@ -71,20 +71,22 @@ func TestDeviceRowMenuOpensActions(t *testing.T) {
 	if !ok {
 		t.Fatalf("device row rect missing, texts=%q", tester.Texts())
 	}
-	// 真实右键驱动行浮层菜单：菜单项在指针处弹出，而不是行内按钮。
-	if err := tester.RightClick("办公室副机"); err != nil {
-		t.Fatalf("right-click device row: %v", err)
-	}
-	tester.Frame()
+	// 真实右键驱动行持久浮层菜单：菜单项在指针处弹出，而不是行内按钮。
+	rightClickLabel(t, tester, "办公室副机")
 	for _, label := range []string{"备注", "置顶", "删除设备"} {
 		if !hasExactText(tester, label) {
 			t.Fatalf("device menu item %q missing, texts=%q", label, tester.Texts())
 		}
 	}
-	item := assertFloatingMenuGeometry(t, tester, "备注")
-	// 浮层在指针（被点击行带）处弹出；行内展开会把菜单项推到行下方。
-	if item.Y < rowBefore.Y-8 || item.Y > rowBefore.Y+rowBefore.H+8 {
-		t.Fatalf("menu item Y = %.1f not at clicked row band %.1f..%.1f", item.Y, rowBefore.Y, rowBefore.Y+rowBefore.H)
+	// 「备注」与主区操作按钮同文，几何断言用菜单内唯一的「删除设备」。
+	assertFloatingMenuGeometry(t, tester, "删除设备")
+	panel, ok := tester.Find("上下文菜单")
+	if !ok {
+		t.Fatalf("persistent context menu panel missing, texts=%q", tester.Texts())
+	}
+	// 浮层面板在指针（被点击行带）处弹出；行内展开会把菜单推到行下方。
+	if panel.Y < rowBefore.Y-8 || panel.Y > rowBefore.Y+rowBefore.H+8 {
+		t.Fatalf("menu panel Y = %.1f not at clicked row band %.1f..%.1f", panel.Y, rowBefore.Y, rowBefore.Y+rowBefore.H)
 	}
 	assertRowStable(t, tester, "办公室副机", rowBefore)
 

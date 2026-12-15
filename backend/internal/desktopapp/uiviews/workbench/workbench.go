@@ -12,12 +12,17 @@ import (
 // SetSidebarCollapsed 恢复。
 func View() {
 	applyWorkbenchTheme()
-	ui.Row().
-		Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor)).
+	ui.Box().
+		Style(s.Width(s.Fill), s.Height(s.Fill)).
 		Children(func() {
-			navRail()
-			sidebarSlot()
-			mainPane()
+			ui.Row().
+				Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColor)).
+				Children(func() {
+					navRail()
+					sidebarSlot()
+					mainPane()
+				})
+			contextMenuOverlay()
 		})
 }
 

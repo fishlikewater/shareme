@@ -131,6 +131,17 @@ func (s *mygoShell) setup() {
 				})
 			}, conversationID, messageIDs)
 		},
+		OnRevealInExplorer: func(path string) {
+			go func() {
+				err := revealInFileManager(path)
+				if err != nil {
+					log.Printf("reveal file %q: %v", path, err)
+				}
+				s.win.Update(func() {
+					workbench.NotifyRevealFileResult(err)
+				})
+			}()
+		},
 		OnRenameConversation: func(conversationID, name string) {
 			go func() {
 				updated, err := s.desktopApp.SetConversationName(conversationID, name)

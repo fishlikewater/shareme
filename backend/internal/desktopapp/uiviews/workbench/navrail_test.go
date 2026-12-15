@@ -30,6 +30,7 @@ func resetWorkbench(t *testing.T, sn appruntime.BootstrapSnapshot) *store.Store 
 	resetSessionAssistState()
 	resetDeviceAssistState()
 	resetSettingsAssistState()
+	closeContextMenu()
 	SetHooks(Hooks{})
 	SetActiveView(defaultView)
 	SetSidebarCollapsed(false)

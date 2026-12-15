@@ -24,6 +24,7 @@ type Hooks struct {
 	OnSelectSearchHit     func(hit appruntime.MessageSearchHitSnapshot)
 	OnJumpLatest          func()
 	OnDeleteMessages      func(conversationID string, messageIDs []string)
+	OnRevealInExplorer    func(path string)
 	OnRenameConversation  func(conversationID, name string)
 	OnDeleteConversation  func(conversationID string)
 
